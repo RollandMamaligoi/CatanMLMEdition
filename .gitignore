@@ -1,0 +1,22 @@
+# Build output (CMake presets build into out/)
+out/
+build/
+cmake-build-*/
+Testing/
+
+# CLion
+.idea/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Personal presets (each person can add their own; never commit)
+CMakeUserPresets.json
+
+# Coverage
+*.gcda
+*.gcno
+*.gcov
+coverage/
