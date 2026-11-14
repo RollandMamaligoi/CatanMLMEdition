@@ -15,7 +15,7 @@ enum class ResourceType : std::uint8_t
 };
 
 // Every resource type once, so code can loop over them instead of repeating five lines.
-inline constexpr std::array<ResourceType, 5> ALL_RESOURCE_TYPES = {
+inline constexpr std::array ALL_RESOURCE_TYPES = {
     ResourceType::WOOD, ResourceType::BRICK, ResourceType::SHEEP, ResourceType::WHEAT, ResourceType::ORE};
 
 constexpr std::string_view ToString(ResourceType type)
