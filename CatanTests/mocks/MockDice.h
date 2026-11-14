@@ -4,7 +4,7 @@
 
 #include <gmock/gmock.h>
 
-namespace catan
+namespace CatanGame
 {
 
 class MockDice : public IDice

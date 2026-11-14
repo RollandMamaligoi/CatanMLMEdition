@@ -1,6 +1,6 @@
 #include "Dice.h"
 
-namespace catan
+namespace CatanGame
 {
 
 Dice::Dice(std::uint32_t seed) : m_engine(seed)

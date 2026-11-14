@@ -4,7 +4,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-using namespace catan;
+using namespace CatanGame;
 using ::testing::Return;
 
 TEST(DiceTests, RollIsAlwaysBetweenTwoAndTwelve)

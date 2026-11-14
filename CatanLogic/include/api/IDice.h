@@ -1,22 +1,11 @@
 #pragma once
 
-namespace catan
-{
+#include "structs/DiceRoll.h"
 
-struct DiceRoll
-{
-    int first = 0;
-    int second = 0;
-
-    int Total() const
-    {
-        return first + second;
-    }
-};
+namespace CatanGame {
 
 // Abstracted so tests can inject a MockDice with fixed values.
-class IDice
-{
+class IDice {
   public:
     virtual ~IDice() = default;
     virtual DiceRoll Roll() = 0;
