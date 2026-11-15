@@ -17,10 +17,6 @@ bool IsValidDiscard(const Player& player, const ResourceBundle& cards)
 
 bool Discard(Player& player, Bank& bank, const ResourceBundle& cards)
 {
-    if (!IsValidDiscard(player, cards))
-        return false;
-    player.RemoveResources(cards);
-    bank.Deposit(cards);
-    return true;
+    return IsValidDiscard(player, cards) && player.Pay(bank, cards);
 }
 } // namespace CatanGame::DiscardRules
