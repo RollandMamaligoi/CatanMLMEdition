@@ -88,19 +88,19 @@ namespace CatanGame {
         return ActionResult::OK;
     }
 
-    ActionResult Game::BuildCity(PlayerId player, const VertexCoord &vertex) {
+    ActionResult Game::BuildCity(PlayerId player, const VertexId &vertex) {
         return ActionResult::NOT_IMPLEMENTED;
     }
 
-    ActionResult Game::BuildRoad(PlayerId player, const EdgeCoord &edge) {
+    ActionResult Game::BuildRoad(PlayerId player, const EdgeId &edge) {
         return ActionResult::NOT_IMPLEMENTED;
     }
 
-    ActionResult Game::BuildSettlement(PlayerId player, const VertexCoord &vertex) {
+    ActionResult Game::BuildSettlement(PlayerId player, const VertexId &vertex) {
         return ActionResult::NOT_IMPLEMENTED;
     }
 
-    ActionResult Game::MoveRobber(PlayerId player, const HexCoord &hex) {
+    ActionResult Game::MoveRobber(PlayerId player, const HexId &hex) {
         if (auto result = ValidateTurnAction(player, GamePhase::MOVE_ROBBER); result != ActionResult::OK)
             return result;
 
