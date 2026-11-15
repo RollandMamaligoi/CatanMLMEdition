@@ -39,6 +39,20 @@ TEST(BoardEnumsTests, ActionResultToStringNamesThePlacementResults)
 TEST(BoardEnumsTests, ActionResultToStringKeepsTheExistingNames)
 {
     EXPECT_EQ(ToString(ActionResult::OK), "OK");
+    EXPECT_EQ(ToString(ActionResult::WRONG_PHASE), "WRONG_PHASE");
+    EXPECT_EQ(ToString(ActionResult::NOT_YOUR_TURN), "NOT_YOUR_TURN");
+    EXPECT_EQ(ToString(ActionResult::NOT_ENOUGH_RESOURCES), "NOT_ENOUGH_RESOURCES");
     EXPECT_EQ(ToString(ActionResult::INVALID_POSITION), "INVALID_POSITION");
+    EXPECT_EQ(ToString(ActionResult::NOT_IMPLEMENTED), "NOT_IMPLEMENTED");
+    EXPECT_EQ(ToString(ActionResult::TRADE_NOT_FOUND), "TRADE_NOT_FOUND");
+    EXPECT_EQ(ToString(ActionResult::TRADE_NOT_FOR_YOU), "TRADE_NOT_FOR_YOU");
+    EXPECT_EQ(ToString(ActionResult::TRADE_ALREADY_PENDING), "TRADE_ALREADY_PENDING");
     EXPECT_EQ(ToString(ActionResult::INVALID_PLAYER), "INVALID_PLAYER");
+}
+
+TEST(BoardEnumsTests, ToStringOfAValueOutsideTheEnumIsUnknown)
+{
+    EXPECT_EQ(ToString(static_cast<ActionResult>(999)), "UNKNOWN");
+    EXPECT_EQ(ToString(static_cast<TerrainType>(999)), "UNKNOWN");
+    EXPECT_EQ(ToString(static_cast<PortType>(999)), "UNKNOWN");
 }
