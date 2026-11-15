@@ -20,10 +20,10 @@ namespace CatanGame {
 
         ActionResult RollDice(PlayerId player) override;
         ActionResult EndTurn(PlayerId player) override;
-        ActionResult BuildRoad(PlayerId player, const EdgeCoord &edge) override;
-        ActionResult BuildSettlement(PlayerId player, const VertexCoord &vertex) override;
-        ActionResult BuildCity(PlayerId player, const VertexCoord &vertex) override;
-        ActionResult MoveRobber(PlayerId player, const HexCoord &hex) override;
+        ActionResult BuildRoad(PlayerId player, const EdgeId &edge) override;
+        ActionResult BuildSettlement(PlayerId player, const VertexId &vertex) override;
+        ActionResult BuildCity(PlayerId player, const VertexId &vertex) override;
+        ActionResult MoveRobber(PlayerId player, const HexId &hex) override;
         ActionResult StealFrom(PlayerId stealer, PlayerId from) override;
         ActionResult DiscardCards(PlayerId player, const ResourceBundle &cards) override;
 
