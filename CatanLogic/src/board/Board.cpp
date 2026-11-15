@@ -1,5 +1,7 @@
 #include "board/Board.h"
 
+#include "board/LongestRoad.h"
+
 #include <cstddef>
 #include <set>
 
@@ -210,10 +212,9 @@ std::vector<EdgeId> Board::GetLegalRoadEdges(PlayerId player) const
     return legal;
 }
 
-// Longest Road is a separate step; until then no road counts.
-int Board::GetLongestRoadLength(PlayerId) const
+int Board::GetLongestRoadLength(PlayerId player) const
 {
-    return 0;
+    return LongestRoad::LengthOf(*this, player);
 }
 #pragma endregion
 
