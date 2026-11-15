@@ -1,5 +1,6 @@
 #pragma once
 #include "ForwardDeclarations.h"
+#include "IBoard.h"
 #include "enums/ActionResult.h"
 #include "observers/IGameObserver.h"
 #include "structs/EdgeId.h"
