@@ -1,3 +1,4 @@
+#include "api/IPlayer.h"
 #include "economy/Costs.h"
 #include "economy/ResourceOps.h"
 #include "players/Player.h"
@@ -276,4 +277,42 @@ TEST(PlayerTests, PlayersDoNotShareState)
     EXPECT_EQ(second.RoadsLeft(), 15);
     EXPECT_EQ(second.DevCardCount(DevCardType::KNIGHT), 0);
 }
+#pragma endregion
+
+#pragma region Read-only interface
+
+TEST(PlayerTests, CanBeReadThroughTheApiInterface)
+{
+    Player player = MakePlayer();
+    player.AddResources(ResourceBundle{1, 0, 2, 0, 0});
+    player.TakeRoad();
+    player.TakeSettlement();
+    player.AddDevCard(DevCardType::KNIGHT);
+
+    const IPlayer& view = player;
+    EXPECT_EQ(view.Id(), PLAYER_ID);
+    EXPECT_EQ(view.Hand(), (ResourceBundle{1, 0, 2, 0, 0}));
+    EXPECT_EQ(view.HandSize(), 3);
+    EXPECT_EQ(view.RoadsLeft(), 14);
+    EXPECT_EQ(view.SettlementsLeft(), 4);
+    EXPECT_EQ(view.CitiesLeft(), 4);
+    EXPECT_EQ(view.DevCardCount(DevCardType::KNIGHT), 1);
+    EXPECT_EQ(view.KnightsPlayed(), 0);
+}
+
+TEST(PlayerTests, TheInterfaceReferenceSeesLaterChanges)
+{
+    Player player = MakePlayer();
+    const IPlayer& view = player;
+    player.TakeRoad();
+    player.AddResources(ResourceBundle{0, 0, 0, 0, 4});
+    player.AddDevCard(DevCardType::KNIGHT);
+    player.StartTurn();
+    player.PlayDevCard(DevCardType::KNIGHT);
+    EXPECT_EQ(view.RoadsLeft(), 14);
+    EXPECT_EQ(view.HandSize(), 4);
+    EXPECT_EQ(view.DevCardCount(DevCardType::KNIGHT), 0);
+    EXPECT_EQ(view.KnightsPlayed(), 1);
+}
+
 #pragma endregion

@@ -1,4 +1,5 @@
 #pragma once
+#include "api/IPlayer.h"
 #include "api/enums/DevCardType.h"
 #include "api/structs/PlayerId.h"
 #include "api/structs/ResourceBundle.h"
@@ -9,7 +10,7 @@ namespace CatanGame
 {
 // Everything one player owns: resource cards, pieces still in their supply and development cards.
 // It knows nothing about the board or the turn order, so Game decides when each call is allowed.
-class Player
+class Player : public IPlayer
 {
   public:
     static constexpr int ROADS_PER_PLAYER = 15;
@@ -18,11 +19,11 @@ class Player
 
     explicit Player(PlayerId id);
 
-    PlayerId Id() const;
+    PlayerId Id() const override;
 
 #pragma region Resource cards
-    const ResourceBundle& Hand() const;
-    int HandSize() const;
+    const ResourceBundle& Hand() const override;
+    int HandSize() const override;
     bool CanAfford(const ResourceBundle& cost) const;
 
     // Both return false and change nothing if `cards` has a negative entry. RemoveResources also returns false
@@ -32,9 +33,9 @@ class Player
 #pragma endregion
 
 #pragma region Pieces
-    int RoadsLeft() const;
-    int SettlementsLeft() const;
-    int CitiesLeft() const;
+    int RoadsLeft() const override;
+    int SettlementsLeft() const override;
+    int CitiesLeft() const override;
 
     // Each returns false and changes nothing if the supply of that piece is empty.
     bool TakeRoad();
@@ -53,7 +54,7 @@ class Player
     void AddDevCard(DevCardType type);
 
     // All cards of that type, including the ones bought this turn.
-    int DevCardCount(DevCardType type) const;
+    int DevCardCount(DevCardType type) const override;
 
     // False for victory point cards (they are never played), for cards bought this turn, and after
     // another card was already played this turn.
@@ -62,7 +63,7 @@ class Player
     // Discards the card and counts a played knight. Returns false and changes nothing if !CanPlayDevCard(type).
     bool PlayDevCard(DevCardType type);
 
-    int KnightsPlayed() const;
+    int KnightsPlayed() const override;
 
     // Call when this player's turn begins: cards bought earlier become playable and the one-card limit resets.
     void StartTurn();
