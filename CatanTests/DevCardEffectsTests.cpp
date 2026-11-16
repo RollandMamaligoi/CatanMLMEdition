@@ -1,9 +1,12 @@
+#include "board/Board.h"
 #include "economy/Bank.h"
 #include "economy/DevCardEffects.h"
 #include "economy/ResourceOps.h"
 #include "players/Player.h"
 
+#include <array>
 #include <gtest/gtest.h>
+#include <optional>
 #include <vector>
 
 using namespace CatanGame;
@@ -107,6 +110,175 @@ TEST(DevCardEffectsTests, MonopolyWithAnUnknownBeneficiaryChangesNothing)
     players[0].AddResources(ResourceBundle{4, 0, 0, 0, 0});
     EXPECT_EQ(DevCardEffects::ApplyMonopoly(players, PlayerId{9}, ResourceType::WOOD), 0);
     EXPECT_EQ(players[0].Hand(), (ResourceBundle{4, 0, 0, 0, 0}));
+}
+
+#pragma endregion
+
+#pragma region Road Building
+
+namespace
+{
+constexpr PlayerId BUILDER{1};
+
+// A board with one settlement of BUILDER, and two edges that can be built in a row from it:
+// `first` touches the settlement, `second` continues from the far end of `first`.
+struct RoadSetup
+{
+    Board board{99};
+    EdgeId first;
+    EdgeId second;
+    EdgeId unconnected;
+
+    RoadSetup()
+    {
+        const VertexId start{0};
+        board.PlaceSettlement(BUILDER, start, false);
+        first = board.GetEdgesOfVertex(start).front();
+        const std::array<VertexId, 2> ends = board.GetEndpoints(first);
+        const VertexId farEnd = (ends[0] == start) ? ends[1] : ends[0];
+        for (const EdgeId edge : board.GetEdgesOfVertex(farEnd))
+            if (edge != first)
+            {
+                second = edge;
+                break;
+            }
+        // An edge touching nothing of BUILDER's.
+        for (int index = IBoard::EDGE_COUNT - 1; index >= 0; --index)
+            if (board.CanPlaceRoad(BUILDER, EdgeId{index}) == ActionResult::NOT_CONNECTED)
+            {
+                unconnected = EdgeId{index};
+                break;
+            }
+    }
+};
+
+int RoadsOnBoard(const IBoard& board)
+{
+    int roads = 0;
+    for (int index = 0; index < IBoard::EDGE_COUNT; ++index)
+        if (board.GetRoadOwner(EdgeId{index}))
+            ++roads;
+    return roads;
+}
+} // namespace
+
+TEST(DevCardEffectsTests, RoadBuildingPlacesTwoRoadsForFree)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, setup.first, setup.second), ActionResult::OK);
+
+    EXPECT_EQ(setup.board.GetRoadOwner(setup.first), BUILDER);
+    EXPECT_EQ(setup.board.GetRoadOwner(setup.second), BUILDER);
+    EXPECT_EQ(player.RoadsLeft(), Player::ROADS_PER_PLAYER - 2);
+    EXPECT_EQ(player.HandSize(), 0);
+}
+
+TEST(DevCardEffectsTests, RoadBuildingSecondRoadMayConnectThroughTheFirst)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+    // On its own the second road touches nothing of the builder's yet.
+    ASSERT_EQ(setup.board.CanPlaceRoad(BUILDER, setup.second), ActionResult::NOT_CONNECTED);
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, setup.first, setup.second), ActionResult::OK);
+}
+
+TEST(DevCardEffectsTests, RoadBuildingWithABadFirstRoadChangesNothing)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, setup.unconnected, setup.second),
+              ActionResult::NOT_CONNECTED);
+
+    EXPECT_EQ(RoadsOnBoard(setup.board), 0);
+    EXPECT_EQ(player.RoadsLeft(), Player::ROADS_PER_PLAYER);
+}
+
+TEST(DevCardEffectsTests, RoadBuildingWithABadSecondRoadDoesNotKeepTheFirst)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, setup.first, setup.unconnected),
+              ActionResult::NOT_CONNECTED);
+
+    EXPECT_EQ(RoadsOnBoard(setup.board), 0);
+    EXPECT_EQ(player.RoadsLeft(), Player::ROADS_PER_PLAYER);
+}
+
+TEST(DevCardEffectsTests, RoadBuildingCannotPlaceTheSameRoadTwice)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, setup.first, setup.first),
+              ActionResult::POSITION_OCCUPIED);
+
+    EXPECT_EQ(RoadsOnBoard(setup.board), 0);
+}
+
+TEST(DevCardEffectsTests, RoadBuildingRefusesAnEdgeOutsideTheBoard)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, EdgeId{999}, setup.second),
+              ActionResult::INVALID_POSITION);
+    EXPECT_EQ(RoadsOnBoard(setup.board), 0);
+}
+
+TEST(DevCardEffectsTests, RoadBuildingNeedsTwoRoadsWhenThePlayerHasEnough)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, setup.first, std::nullopt),
+              ActionResult::INVALID_POSITION);
+
+    EXPECT_EQ(RoadsOnBoard(setup.board), 0);
+    EXPECT_EQ(player.RoadsLeft(), Player::ROADS_PER_PLAYER);
+}
+
+TEST(DevCardEffectsTests, RoadBuildingWithOneRoadPieceLeftPlacesOnlyOne)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+    while (player.RoadsLeft() > 1)
+        player.TakeRoad();
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, setup.first, std::nullopt), ActionResult::OK);
+
+    EXPECT_EQ(setup.board.GetRoadOwner(setup.first), BUILDER);
+    EXPECT_EQ(player.RoadsLeft(), 0);
+}
+
+TEST(DevCardEffectsTests, RoadBuildingWithOneRoadPieceLeftRefusesTwoRoads)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+    while (player.RoadsLeft() > 1)
+        player.TakeRoad();
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, setup.first, setup.second),
+              ActionResult::NO_PIECES_LEFT);
+
+    EXPECT_EQ(RoadsOnBoard(setup.board), 0);
+    EXPECT_EQ(player.RoadsLeft(), 1);
+}
+
+TEST(DevCardEffectsTests, RoadBuildingWithNoRoadPiecesLeftIsRefused)
+{
+    RoadSetup setup;
+    Player player(BUILDER);
+    while (player.RoadsLeft() > 0)
+        player.TakeRoad();
+
+    EXPECT_EQ(DevCardEffects::ApplyRoadBuilding(player, setup.board, setup.first, std::nullopt),
+              ActionResult::NO_PIECES_LEFT);
+    EXPECT_EQ(RoadsOnBoard(setup.board), 0);
 }
 
 #pragma endregion
