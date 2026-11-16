@@ -1,8 +1,12 @@
 #pragma once
 #include "ForwardDeclarations.h"
+#include "IBoard.h"
 #include "enums/ActionResult.h"
 #include "observers/IGameObserver.h"
+#include "structs/EdgeId.h"
+#include "structs/HexId.h"
 #include "structs/TradeOffer.h"
+#include "structs/VertexId.h"
 #include <optional>
 
 namespace CatanGame {
@@ -15,10 +19,10 @@ namespace CatanGame {
 
         virtual ActionResult RollDice(PlayerId player) = 0;
         virtual ActionResult EndTurn(PlayerId player) = 0;
-        virtual ActionResult BuildRoad(PlayerId player, const EdgeCoord& edge) = 0;
-        virtual ActionResult BuildSettlement(PlayerId player, const VertexCoord& vertex) = 0;
-        virtual ActionResult BuildCity(PlayerId player, const VertexCoord& vertex) = 0;
-        virtual ActionResult MoveRobber(PlayerId player, const HexCoord& hex) = 0;
+        virtual ActionResult BuildRoad(PlayerId player, const EdgeId& edge) = 0;
+        virtual ActionResult BuildSettlement(PlayerId player, const VertexId& vertex) = 0;
+        virtual ActionResult BuildCity(PlayerId player, const VertexId& vertex) = 0;
+        virtual ActionResult MoveRobber(PlayerId player, const HexId& hex) = 0;
         virtual ActionResult StealFrom(PlayerId stealer, PlayerId from) = 0;
         virtual ActionResult DiscardCards(PlayerId player, const ResourceBundle& cards) = 0;
 
