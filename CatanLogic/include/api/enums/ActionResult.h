@@ -23,7 +23,8 @@ namespace CatanGame {
         CARD_NOT_PLAYABLE,
         NO_DEV_CARDS_LEFT,
         BANK_CANNOT_PAY,
-        INVALID_DISCARD
+        INVALID_DISCARD,
+        INVALID_TRADE
     };
 
     constexpr std::string_view ToString(ActionResult actionResult) {
@@ -50,6 +51,7 @@ namespace CatanGame {
             case ActionResult::NO_DEV_CARDS_LEFT:          return "NO_DEV_CARDS_LEFT";
             case ActionResult::BANK_CANNOT_PAY:            return "BANK_CANNOT_PAY";
             case ActionResult::INVALID_DISCARD:            return "INVALID_DISCARD";
+            case ActionResult::INVALID_TRADE:              return "INVALID_TRADE";
         }
         return "UNKNOWN";
     }

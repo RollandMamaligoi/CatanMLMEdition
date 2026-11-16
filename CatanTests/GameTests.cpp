@@ -1,0 +1,1134 @@
+#include "TestPrinters.h"
+#include "api/GameFactory.h"
+#include "economy/Costs.h"
+#include "economy/ResourceOps.h"
+#include "mocks/MockDice.h"
+#include "mocks/MockGameObserver.h"
+
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace CatanGame;
+using ::testing::_;
+using ::testing::AnyNumber;
+using ::testing::InSequence;
+using ::testing::NiceMock;
+using ::testing::Return;
+using ::testing::StrictMock;
+
+namespace
+{
+constexpr PlayerId P1{1};
+constexpr PlayerId P2{2};
+constexpr PlayerId P3{3};
+constexpr PlayerId UNKNOWN{9};
+constexpr std::uint32_t SEED = 42;
+constexpr int PRODUCING_ROLLS[] = {2, 3, 4, 5, 6, 8, 9, 10, 11, 12};
+
+DiceRoll RollOf(int total)
+{
+    const int first = total > 7 ? 6 : 1;
+    return {first, total - first};
+}
+
+std::optional<ResourceType> ResourceOfTerrain(TerrainType terrain)
+{
+    switch (terrain)
+    {
+    case TerrainType::FOREST:
+        return ResourceType::WOOD;
+    case TerrainType::HILLS:
+        return ResourceType::BRICK;
+    case TerrainType::PASTURE:
+        return ResourceType::SHEEP;
+    case TerrainType::FIELDS:
+        return ResourceType::WHEAT;
+    case TerrainType::MOUNTAINS:
+        return ResourceType::ORE;
+    case TerrainType::DESERT:
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::optional<ResourceType> ResourceOfPort(PortType port)
+{
+    switch (port)
+    {
+    case PortType::WOOD:
+        return ResourceType::WOOD;
+    case PortType::BRICK:
+        return ResourceType::BRICK;
+    case PortType::SHEEP:
+        return ResourceType::SHEEP;
+    case PortType::WHEAT:
+        return ResourceType::WHEAT;
+    case PortType::ORE:
+        return ResourceType::ORE;
+    case PortType::GENERIC:
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+struct TestGame
+{
+    std::unique_ptr<IGame> game;
+    NiceMock<MockDice>* dice;
+};
+
+TestGame MakeGame(std::vector<std::string> names = {"Ana", "Ion", "Maria"}, std::uint32_t seed = SEED)
+{
+    auto dice = std::make_unique<NiceMock<MockDice>>();
+    NiceMock<MockDice>* raw = dice.get();
+    return {GameFactory::Create(std::move(names), seed, std::move(dice)), raw};
+}
+
+std::optional<EdgeId> FreeEdgeAt(const IGame& game, PlayerId player, VertexId vertex)
+{
+    for (EdgeId edge : game.GetBoard().GetEdgesOfVertex(vertex))
+        if (game.GetBoard().CanPlaceRoad(player, edge) == ActionResult::OK)
+            return edge;
+    return std::nullopt;
+}
+
+VertexId PlaceSetupPair(IGame& game)
+{
+    const PlayerId player = game.GetCurrentPlayer();
+    const VertexId vertex = game.GetBoard().GetLegalSettlementVertices(player, false).front();
+    EXPECT_EQ(game.BuildSettlement(player, vertex), ActionResult::OK);
+    const std::optional<EdgeId> edge = FreeEdgeAt(game, player, vertex);
+    EXPECT_TRUE(edge.has_value());
+    if (edge)
+    {
+        EXPECT_EQ(game.BuildRoad(player, *edge), ActionResult::OK);
+    }
+    return vertex;
+}
+
+void FinishSetup(IGame& game)
+{
+    for (int step = 0; step < 8 && game.GetPhase() == GamePhase::SETUP; ++step)
+        PlaceSetupPair(game);
+    ASSERT_EQ(game.GetPhase(), GamePhase::ROLL_DICE);
+}
+
+TestGame GameAfterSetup(std::vector<std::string> names = {"Ana", "Ion", "Maria"})
+{
+    TestGame t = MakeGame(std::move(names));
+    FinishSetup(*t.game);
+    return t;
+}
+
+void Roll(TestGame& t, int total)
+{
+    ON_CALL(*t.dice, Roll()).WillByDefault(Return(RollOf(total)));
+    ASSERT_EQ(t.game->RollDice(t.game->GetCurrentPlayer()), ActionResult::OK);
+}
+
+ResourceBundle Hand(const IGame& game, PlayerId player)
+{
+    return game.GetPlayer(player).Hand();
+}
+
+int TotalCards(const IGame& game)
+{
+    int total = 0;
+    for (PlayerId player : game.GetPlayers())
+        total += game.GetPlayer(player).HandSize();
+    return total;
+}
+
+ResourceBundle ExpectedProduction(const IBoard& board, PlayerId player, int roll)
+{
+    ResourceBundle expected;
+    for (int index = 0; index < IBoard::HEX_COUNT; ++index)
+    {
+        const HexId hex{index};
+        if (hex == board.GetRobberHex() || board.GetNumberToken(hex) != roll)
+            continue;
+        const std::optional<ResourceType> resource = ResourceOfTerrain(board.GetTerrain(hex));
+        if (!resource)
+            continue;
+        for (VertexId vertex : board.GetVerticesOfHex(hex))
+            if (board.GetBuildingOwner(vertex) == player)
+            {
+                const int amount = board.GetBuildingType(vertex) == BuildingType::CITY ? 2 : 1;
+                expected = ResourceOps::Add(expected, ResourceOps::Single(*resource, amount));
+            }
+    }
+    return expected;
+}
+
+std::vector<VertexId> BuildingsOf(const IBoard& board, PlayerId player)
+{
+    std::vector<VertexId> vertices;
+    for (int index = 0; index < IBoard::VERTEX_COUNT; ++index)
+        if (board.GetBuildingOwner(VertexId{index}) == player)
+            vertices.push_back(VertexId{index});
+    return vertices;
+}
+
+std::optional<ResourceType> AnyResourceIn(const ResourceBundle& hand)
+{
+    for (ResourceType type : ALL_RESOURCE_TYPES)
+        if (ResourceOps::Get(hand, type) > 0)
+            return type;
+    return std::nullopt;
+}
+
+std::optional<ResourceType> AnyResourceMissingFrom(const ResourceBundle& hand)
+{
+    for (ResourceType type : ALL_RESOURCE_TYPES)
+        if (ResourceOps::Get(hand, type) == 0)
+            return type;
+    return std::nullopt;
+}
+
+ResourceBundle FirstCards(const ResourceBundle& hand, int count)
+{
+    ResourceBundle picked;
+    for (ResourceType type : ALL_RESOURCE_TYPES)
+        while (count > 0 && ResourceOps::Get(picked, type) < ResourceOps::Get(hand, type))
+        {
+            picked = ResourceOps::Add(picked, ResourceOps::Single(type));
+            --count;
+        }
+    return picked;
+}
+
+// 4:1 bank trades of cards the cost does not need, towards the cards it does need.
+bool TradeTowards(IGame& game, PlayerId player, const ResourceBundle& cost)
+{
+    for (int guard = 0; guard < 20 && !ResourceOps::Contains(Hand(game, player), cost); ++guard)
+    {
+        const ResourceBundle hand = Hand(game, player);
+        bool traded = false;
+        for (ResourceType need : ALL_RESOURCE_TYPES)
+        {
+            if (traded || ResourceOps::Get(hand, need) >= ResourceOps::Get(cost, need))
+                continue;
+            for (ResourceType give : ALL_RESOURCE_TYPES)
+                if (give != need && ResourceOps::Get(hand, give) - ResourceOps::Get(cost, give) >= 4 &&
+                    game.TradeWithBank(player, give, need) == ActionResult::OK)
+                {
+                    traded = true;
+                    break;
+                }
+        }
+        if (!traded)
+            return false;
+    }
+    return ResourceOps::Contains(Hand(game, player), cost);
+}
+
+// Plays whole turns with producing rolls (never a 7) until `player` is in MAIN and `ready` is true.
+bool PlayUntil(TestGame& t, PlayerId player, const std::function<bool()>& ready, int maxTurns = 300)
+{
+    for (int turn = 0; turn < maxTurns; ++turn)
+    {
+        Roll(t, PRODUCING_ROLLS[turn % 10]);
+        if (t.game->GetCurrentPlayer() == player && ready())
+            return true;
+        t.game->EndTurn(t.game->GetCurrentPlayer());
+    }
+    return false;
+}
+
+bool PlayUntilAffords(TestGame& t, PlayerId player, const ResourceBundle& cost)
+{
+    return PlayUntil(t, player, [&] { return TradeTowards(*t.game, player, cost); });
+}
+
+// Ends turns (rolling for the other players) until it is `player`'s turn, before the roll.
+void PassTo(TestGame& t, PlayerId player)
+{
+    if (t.game->GetPhase() == GamePhase::MAIN)
+        t.game->EndTurn(t.game->GetCurrentPlayer());
+    for (int guard = 0; guard < 8 && t.game->GetCurrentPlayer() != player; ++guard)
+    {
+        Roll(t, 2);
+        t.game->EndTurn(t.game->GetCurrentPlayer());
+    }
+    ASSERT_EQ(t.game->GetCurrentPlayer(), player);
+    ASSERT_EQ(t.game->GetPhase(), GamePhase::ROLL_DICE);
+}
+
+std::optional<HexId> HexWith(const IGame& game, const std::function<bool(const std::vector<PlayerId>&)>& wanted)
+{
+    for (int index = 0; index < IBoard::HEX_COUNT; ++index)
+    {
+        const HexId hex{index};
+        if (hex != game.GetBoard().GetRobberHex() && wanted(game.GetBoard().GetPlayersAdjacentToHex(hex)))
+            return hex;
+    }
+    return std::nullopt;
+}
+
+bool Has(const std::vector<PlayerId>& players, PlayerId player)
+{
+    return std::ranges::find(players, player) != players.end();
+}
+
+int DevCardTotal(const IPlayer& player)
+{
+    int total = 0;
+    for (DevCardType type : {DevCardType::KNIGHT, DevCardType::VICTORY_POINT, DevCardType::ROAD_BUILDING,
+                             DevCardType::YEAR_OF_PLENTY, DevCardType::MONOPOLY})
+        total += player.DevCardCount(type);
+    return total;
+}
+} // namespace
+
+#pragma region Creating a game
+
+TEST(GameTests, NewGameStartsInSetupWithTheFirstPlayer)
+{
+    TestGame t = MakeGame();
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::SETUP);
+    EXPECT_EQ(t.game->GetCurrentPlayer(), P1);
+}
+
+TEST(GameTests, NewGameHasNoRollTitlesOrWinner)
+{
+    TestGame t = MakeGame();
+    EXPECT_FALSE(t.game->GetLastRoll().has_value());
+    EXPECT_FALSE(t.game->GetLongestRoadHolder().has_value());
+    EXPECT_FALSE(t.game->GetLargestArmyHolder().has_value());
+    EXPECT_FALSE(t.game->GetWinner().has_value());
+}
+
+TEST(GameTests, FactoryRefusesTwoOrFivePlayers)
+{
+    EXPECT_THROW(GameFactory::Create({"Ana", "Ion"}, SEED), std::invalid_argument);
+    EXPECT_THROW(GameFactory::Create({"A", "B", "C", "D", "E"}, SEED), std::invalid_argument);
+}
+
+TEST(GameTests, PlayersAndNamesKeepTheGivenOrder)
+{
+    TestGame t = MakeGame({"Ana", "Ion", "Maria", "Dan"});
+    EXPECT_EQ(t.game->GetPlayers(), (std::vector<PlayerId>{P1, P2, P3, PlayerId{4}}));
+    EXPECT_EQ(t.game->GetPlayerName(P1), "Ana");
+    EXPECT_EQ(t.game->GetPlayerName(PlayerId{4}), "Dan");
+}
+
+TEST(GameTests, QueriesWithAnUnknownPlayerThrow)
+{
+    TestGame t = MakeGame();
+    EXPECT_THROW(t.game->GetPlayerName(UNKNOWN), std::out_of_range);
+    EXPECT_THROW(t.game->GetPlayer(UNKNOWN), std::out_of_range);
+    EXPECT_THROW(t.game->GetVisiblePoints(UNKNOWN), std::out_of_range);
+}
+
+TEST(GameTests, SameSeedGivesTheSameBoard)
+{
+    TestGame a = MakeGame();
+    TestGame b = MakeGame();
+    for (int index = 0; index < IBoard::HEX_COUNT; ++index)
+    {
+        EXPECT_EQ(a.game->GetBoard().GetTerrain(HexId{index}), b.game->GetBoard().GetTerrain(HexId{index}));
+        EXPECT_EQ(a.game->GetBoard().GetNumberToken(HexId{index}), b.game->GetBoard().GetNumberToken(HexId{index}));
+    }
+}
+
+#pragma endregion
+
+#pragma region Setup
+
+TEST(GameTests, SetupFollowsTheSnakeOrderWithThreePlayers)
+{
+    TestGame t = MakeGame();
+    std::vector<PlayerId> order;
+    while (t.game->GetPhase() == GamePhase::SETUP && order.size() < 8)
+    {
+        order.push_back(t.game->GetCurrentPlayer());
+        PlaceSetupPair(*t.game);
+    }
+    EXPECT_EQ(order, (std::vector<PlayerId>{P1, P2, P3, P3, P2, P1}));
+}
+
+TEST(GameTests, SetupFollowsTheSnakeOrderWithFourPlayers)
+{
+    TestGame t = MakeGame({"Ana", "Ion", "Maria", "Dan"});
+    std::vector<PlayerId> order;
+    while (t.game->GetPhase() == GamePhase::SETUP && order.size() < 10)
+    {
+        order.push_back(t.game->GetCurrentPlayer());
+        PlaceSetupPair(*t.game);
+    }
+    const PlayerId P4{4};
+    EXPECT_EQ(order, (std::vector<PlayerId>{P1, P2, P3, P4, P4, P3, P2, P1}));
+}
+
+TEST(GameTests, AfterSetupTheFirstPlayerRolls)
+{
+    TestGame t = GameAfterSetup();
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::ROLL_DICE);
+    EXPECT_EQ(t.game->GetCurrentPlayer(), P1);
+}
+
+TEST(GameTests, SetupRoadBeforeTheSettlementIsRefused)
+{
+    TestGame t = MakeGame();
+    const VertexId vertex = t.game->GetBoard().GetLegalSettlementVertices(P1, false).front();
+    const EdgeId edge = t.game->GetBoard().GetEdgesOfVertex(vertex).front();
+    EXPECT_EQ(t.game->BuildRoad(P1, edge), ActionResult::SETTLEMENT_EXPECTED);
+}
+
+TEST(GameTests, SetupSecondSettlementBeforeTheRoadIsRefused)
+{
+    TestGame t = MakeGame();
+    const std::vector<VertexId> legal = t.game->GetBoard().GetLegalSettlementVertices(P1, false);
+    ASSERT_EQ(t.game->BuildSettlement(P1, legal.front()), ActionResult::OK);
+    const std::vector<VertexId> stillLegal = t.game->GetBoard().GetLegalSettlementVertices(P1, false);
+    EXPECT_EQ(t.game->BuildSettlement(P1, stillLegal.front()), ActionResult::ROAD_EXPECTED);
+}
+
+TEST(GameTests, SetupPlacementByTheWrongPlayerIsRefused)
+{
+    TestGame t = MakeGame();
+    const VertexId vertex = t.game->GetBoard().GetLegalSettlementVertices(P2, false).front();
+    EXPECT_EQ(t.game->BuildSettlement(P2, vertex), ActionResult::NOT_YOUR_TURN);
+    EXPECT_EQ(t.game->BuildSettlement(UNKNOWN, vertex), ActionResult::INVALID_PLAYER);
+    EXPECT_FALSE(t.game->GetBoard().GetBuildingOwner(vertex).has_value());
+}
+
+TEST(GameTests, SecondSetupRoadMustTouchTheSettlementJustPlaced)
+{
+    TestGame t = MakeGame();
+    const VertexId first = PlaceSetupPair(*t.game);
+    for (int step = 0; step < 4; ++step)
+        PlaceSetupPair(*t.game);
+    ASSERT_EQ(t.game->GetCurrentPlayer(), P1);
+    const VertexId second = t.game->GetBoard().GetLegalSettlementVertices(P1, false).front();
+    ASSERT_EQ(t.game->BuildSettlement(P1, second), ActionResult::OK);
+
+    const std::optional<EdgeId> nearFirst = FreeEdgeAt(*t.game, P1, first);
+    ASSERT_TRUE(nearFirst.has_value());
+    EXPECT_EQ(t.game->BuildRoad(P1, *nearFirst), ActionResult::NOT_CONNECTED);
+    EXPECT_FALSE(t.game->GetBoard().GetRoadOwner(*nearFirst).has_value());
+}
+
+TEST(GameTests, OnlyTheSecondSetupSettlementGivesResources)
+{
+    TestGame t = MakeGame();
+    for (int step = 0; step < 3; ++step)
+        PlaceSetupPair(*t.game);
+    EXPECT_EQ(TotalCards(*t.game), 0);
+
+    std::vector<std::pair<PlayerId, VertexId>> secondSettlements;
+    while (t.game->GetPhase() == GamePhase::SETUP)
+    {
+        const PlayerId player = t.game->GetCurrentPlayer();
+        secondSettlements.emplace_back(player, PlaceSetupPair(*t.game));
+    }
+    for (const auto& [player, vertex] : secondSettlements)
+    {
+        int producingHexes = 0;
+        for (HexId hex : t.game->GetBoard().GetHexesOfVertex(vertex))
+            if (ResourceOfTerrain(t.game->GetBoard().GetTerrain(hex)))
+                ++producingHexes;
+        EXPECT_EQ(t.game->GetPlayer(player).HandSize(), producingHexes);
+    }
+}
+
+TEST(GameTests, AfterSetupEveryPlayerHasTwoPointsAndUsedTheirPieces)
+{
+    TestGame t = GameAfterSetup();
+    for (PlayerId player : t.game->GetPlayers())
+    {
+        EXPECT_EQ(t.game->GetVisiblePoints(player), 2);
+        EXPECT_EQ(t.game->GetPlayer(player).SettlementsLeft(), 3);
+        EXPECT_EQ(t.game->GetPlayer(player).RoadsLeft(), 13);
+    }
+}
+
+TEST(GameTests, OtherActionsAreRefusedDuringSetup)
+{
+    TestGame t = MakeGame();
+    EXPECT_EQ(t.game->RollDice(P1), ActionResult::WRONG_PHASE);
+    EXPECT_EQ(t.game->EndTurn(P1), ActionResult::WRONG_PHASE);
+    EXPECT_EQ(t.game->BuyDevCard(P1), ActionResult::WRONG_PHASE);
+    EXPECT_EQ(t.game->TradeWithBank(P1, ResourceType::WOOD, ResourceType::ORE), ActionResult::WRONG_PHASE);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::SETUP);
+}
+
+#pragma endregion
+
+#pragma region Turns
+
+TEST(GameTests, RollingMovesToMainAndKeepsTheRoll)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 8);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::MAIN);
+    ASSERT_TRUE(t.game->GetLastRoll().has_value());
+    EXPECT_EQ(t.game->GetLastRoll()->Total(), 8);
+}
+
+TEST(GameTests, RollingByAnotherPlayerIsRefused)
+{
+    TestGame t = GameAfterSetup();
+    EXPECT_EQ(t.game->RollDice(P2), ActionResult::NOT_YOUR_TURN);
+    EXPECT_EQ(t.game->RollDice(UNKNOWN), ActionResult::INVALID_PLAYER);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::ROLL_DICE);
+}
+
+TEST(GameTests, RollingTwiceInATurnIsRefused)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 8);
+    EXPECT_EQ(t.game->RollDice(P1), ActionResult::WRONG_PHASE);
+}
+
+TEST(GameTests, EndingTheTurnBeforeRollingIsRefused)
+{
+    TestGame t = GameAfterSetup();
+    EXPECT_EQ(t.game->EndTurn(P1), ActionResult::WRONG_PHASE);
+    EXPECT_EQ(t.game->GetCurrentPlayer(), P1);
+}
+
+TEST(GameTests, EndingTheTurnPassesToTheNextPlayerAndWrapsAround)
+{
+    TestGame t = GameAfterSetup();
+    std::vector<PlayerId> order;
+    for (int turn = 0; turn < 4; ++turn)
+    {
+        order.push_back(t.game->GetCurrentPlayer());
+        Roll(t, 2);
+        ASSERT_EQ(t.game->EndTurn(t.game->GetCurrentPlayer()), ActionResult::OK);
+        EXPECT_EQ(t.game->GetPhase(), GamePhase::ROLL_DICE);
+    }
+    EXPECT_EQ(order, (std::vector<PlayerId>{P1, P2, P3, P1}));
+}
+
+#pragma endregion
+
+#pragma region Production
+
+TEST(GameTests, EveryProducingRollPaysExactlyTheBuildingsOnMatchingHexes)
+{
+    TestGame t = GameAfterSetup();
+    for (int roll : PRODUCING_ROLLS)
+    {
+        std::vector<ResourceBundle> expected;
+        for (PlayerId player : t.game->GetPlayers())
+            expected.push_back(ResourceOps::Add(Hand(*t.game, player),
+                                                ExpectedProduction(t.game->GetBoard(), player, roll)));
+        Roll(t, roll);
+        for (std::size_t index = 0; index < expected.size(); ++index)
+            EXPECT_EQ(Hand(*t.game, t.game->GetPlayers()[index]), expected[index]) << "roll " << roll;
+        t.game->EndTurn(t.game->GetCurrentPlayer());
+    }
+}
+
+TEST(GameTests, TheRobbersHexProducesNothing)
+{
+    TestGame t = GameAfterSetup();
+    const std::optional<HexId> target = HexWith(*t.game, [](const std::vector<PlayerId>& players) {
+        return Has(players, P2) && !Has(players, P1);
+    });
+    ASSERT_TRUE(target.has_value());
+    const std::optional<int> token = t.game->GetBoard().GetNumberToken(*target);
+    ASSERT_TRUE(token.has_value());
+
+    Roll(t, 7);
+    ASSERT_EQ(t.game->MoveRobber(P1, *target), ActionResult::OK);
+    if (t.game->GetPhase() == GamePhase::STEAL)
+    {
+        ASSERT_EQ(t.game->StealFrom(P1, P2), ActionResult::OK);
+    }
+    ASSERT_EQ(t.game->EndTurn(P1), ActionResult::OK);
+
+    const ResourceBundle expected =
+        ResourceOps::Add(Hand(*t.game, P2), ExpectedProduction(t.game->GetBoard(), P2, *token));
+    Roll(t, *token);
+    EXPECT_EQ(Hand(*t.game, P2), expected);
+}
+
+#pragma endregion
+
+#pragma region Seven and robber
+
+TEST(GameTests, SevenWithSmallHandsGoesStraightToTheRobber)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 7);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::MOVE_ROBBER);
+    EXPECT_TRUE(t.game->GetPlayersToDiscard().empty());
+}
+
+TEST(GameTests, TheRobberCannotStayOnItsHex)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 7);
+    EXPECT_EQ(t.game->MoveRobber(P1, t.game->GetBoard().GetRobberHex()), ActionResult::ROBBER_ALREADY_THERE);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::MOVE_ROBBER);
+}
+
+TEST(GameTests, OnlyTheCurrentPlayerMovesTheRobber)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 7);
+    const std::optional<HexId> hex = HexWith(*t.game, [](const std::vector<PlayerId>&) { return true; });
+    ASSERT_TRUE(hex.has_value());
+    EXPECT_EQ(t.game->MoveRobber(P2, *hex), ActionResult::NOT_YOUR_TURN);
+}
+
+TEST(GameTests, RobberNextToAnOpponentWithCardsLetsTheCurrentPlayerSteal)
+{
+    TestGame t = GameAfterSetup();
+    ASSERT_GT(t.game->GetPlayer(P2).HandSize(), 0);
+    const std::optional<HexId> target = HexWith(*t.game, [](const std::vector<PlayerId>& players) {
+        return Has(players, P2);
+    });
+    ASSERT_TRUE(target.has_value());
+
+    Roll(t, 7);
+    ASSERT_EQ(t.game->MoveRobber(P1, *target), ActionResult::OK);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::STEAL);
+    const std::vector<PlayerId> candidates = t.game->GetStealCandidates(*target);
+    EXPECT_TRUE(Has(candidates, P2));
+    EXPECT_FALSE(Has(candidates, P1));
+}
+
+TEST(GameTests, StealingMovesExactlyOneCardAndReturnsToMain)
+{
+    TestGame t = GameAfterSetup();
+    const std::optional<HexId> target = HexWith(*t.game, [](const std::vector<PlayerId>& players) {
+        return Has(players, P2);
+    });
+    ASSERT_TRUE(target.has_value());
+    Roll(t, 7);
+    ASSERT_EQ(t.game->MoveRobber(P1, *target), ActionResult::OK);
+    const int thiefBefore = t.game->GetPlayer(P1).HandSize();
+    const int victimBefore = t.game->GetPlayer(P2).HandSize();
+    const int totalBefore = TotalCards(*t.game);
+
+    ASSERT_EQ(t.game->StealFrom(P1, P2), ActionResult::OK);
+
+    EXPECT_EQ(t.game->GetPlayer(P1).HandSize(), thiefBefore + 1);
+    EXPECT_EQ(t.game->GetPlayer(P2).HandSize(), victimBefore - 1);
+    EXPECT_EQ(TotalCards(*t.game), totalBefore);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::MAIN);
+}
+
+TEST(GameTests, StealingFromSomeoneWhoCannotBeRobbedIsRefused)
+{
+    TestGame t = GameAfterSetup();
+    const std::optional<HexId> target = HexWith(*t.game, [](const std::vector<PlayerId>& players) {
+        return Has(players, P2) && !Has(players, P3);
+    });
+    ASSERT_TRUE(target.has_value());
+    Roll(t, 7);
+    ASSERT_EQ(t.game->MoveRobber(P1, *target), ActionResult::OK);
+    const int totalBefore = TotalCards(*t.game);
+
+    EXPECT_EQ(t.game->StealFrom(P1, P1), ActionResult::INVALID_PLAYER);
+    EXPECT_EQ(t.game->StealFrom(P1, P3), ActionResult::INVALID_PLAYER);
+    EXPECT_EQ(t.game->StealFrom(P1, UNKNOWN), ActionResult::INVALID_PLAYER);
+    EXPECT_EQ(TotalCards(*t.game), totalBefore);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::STEAL);
+}
+
+TEST(GameTests, RobberWhereNobodyCanBeRobbedSkipsStealing)
+{
+    TestGame t = GameAfterSetup();
+    const std::optional<HexId> empty = HexWith(*t.game, [](const std::vector<PlayerId>& players) {
+        return players.empty();
+    });
+    ASSERT_TRUE(empty.has_value());
+    Roll(t, 7);
+    ASSERT_EQ(t.game->MoveRobber(P1, *empty), ActionResult::OK);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::MAIN);
+}
+
+TEST(GameTests, SevenMakesEveryPlayerOverTheLimitDiscardHalf)
+{
+    TestGame t = GameAfterSetup();
+    bool someoneOverLimit = false;
+    for (int turn = 0; turn < 60 && !someoneOverLimit; ++turn)
+    {
+        Roll(t, PRODUCING_ROLLS[turn % 10]);
+        for (PlayerId player : t.game->GetPlayers())
+            someoneOverLimit = someoneOverLimit || t.game->GetPlayer(player).HandSize() > 7;
+        t.game->EndTurn(t.game->GetCurrentPlayer());
+    }
+    ASSERT_TRUE(someoneOverLimit);
+
+    std::vector<PlayerId> overLimit;
+    for (PlayerId player : t.game->GetPlayers())
+        if (t.game->GetPlayer(player).HandSize() > 7)
+            overLimit.push_back(player);
+
+    Roll(t, 7);
+    ASSERT_EQ(t.game->GetPhase(), GamePhase::DISCARD_CARDS);
+    EXPECT_EQ(t.game->GetPlayersToDiscard(), overLimit);
+
+    for (PlayerId player : overLimit)
+    {
+        const ResourceBundle hand = Hand(*t.game, player);
+        const int toDiscard = t.game->GetCardsToDiscard(player);
+        EXPECT_EQ(toDiscard, t.game->GetPlayer(player).HandSize() / 2);
+
+        EXPECT_EQ(t.game->DiscardCards(player, FirstCards(hand, toDiscard - 1)), ActionResult::INVALID_DISCARD);
+        EXPECT_EQ(Hand(*t.game, player), hand);
+
+        ASSERT_EQ(t.game->DiscardCards(player, FirstCards(hand, toDiscard)), ActionResult::OK);
+        EXPECT_EQ(Hand(*t.game, player), ResourceOps::Subtract(hand, FirstCards(hand, toDiscard)));
+        EXPECT_EQ(t.game->DiscardCards(player, FirstCards(Hand(*t.game, player), 1)), overLimit.back() == player
+                                                                                           ? ActionResult::WRONG_PHASE
+                                                                                           : ActionResult::INVALID_PLAYER);
+    }
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::MOVE_ROBBER);
+}
+
+#pragma endregion
+
+#pragma region Building
+
+TEST(GameTests, BuildingARoadPaysTheCostAndUsesAPiece)
+{
+    TestGame t = GameAfterSetup();
+    ASSERT_TRUE(PlayUntilAffords(t, P1, Costs::ROAD));
+    const ResourceBundle hand = Hand(*t.game, P1);
+    const EdgeId edge = t.game->GetBoard().GetLegalRoadEdges(P1).front();
+
+    ASSERT_EQ(t.game->BuildRoad(P1, edge), ActionResult::OK);
+
+    EXPECT_EQ(t.game->GetBoard().GetRoadOwner(edge), P1);
+    EXPECT_EQ(Hand(*t.game, P1), ResourceOps::Subtract(hand, Costs::ROAD));
+    EXPECT_EQ(t.game->GetPlayer(P1).RoadsLeft(), 12);
+}
+
+TEST(GameTests, BuildingARoadWithoutTheCardsIsRefusedAndCostsNothing)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 2);
+    for (int guard = 0; guard < 10 && ResourceOps::Contains(Hand(*t.game, P1), Costs::ROAD); ++guard)
+        ASSERT_EQ(t.game->BuildRoad(P1, t.game->GetBoard().GetLegalRoadEdges(P1).front()), ActionResult::OK);
+    const ResourceBundle hand = Hand(*t.game, P1);
+    const int roadsLeft = t.game->GetPlayer(P1).RoadsLeft();
+    const EdgeId edge = t.game->GetBoard().GetLegalRoadEdges(P1).front();
+
+    EXPECT_EQ(t.game->BuildRoad(P1, edge), ActionResult::NOT_ENOUGH_RESOURCES);
+
+    EXPECT_FALSE(t.game->GetBoard().GetRoadOwner(edge).has_value());
+    EXPECT_EQ(Hand(*t.game, P1), hand);
+    EXPECT_EQ(t.game->GetPlayer(P1).RoadsLeft(), roadsLeft);
+}
+
+TEST(GameTests, BuildingAnUnconnectedRoadIsRefusedAndCostsNothing)
+{
+    TestGame t = GameAfterSetup();
+    ASSERT_TRUE(PlayUntilAffords(t, P1, Costs::ROAD));
+    std::optional<EdgeId> unconnected;
+    for (int index = 0; index < IBoard::EDGE_COUNT && !unconnected; ++index)
+        if (t.game->GetBoard().CanPlaceRoad(P1, EdgeId{index}) == ActionResult::NOT_CONNECTED)
+            unconnected = EdgeId{index};
+    ASSERT_TRUE(unconnected.has_value());
+    const ResourceBundle hand = Hand(*t.game, P1);
+
+    EXPECT_EQ(t.game->BuildRoad(P1, *unconnected), ActionResult::NOT_CONNECTED);
+    EXPECT_EQ(Hand(*t.game, P1), hand);
+}
+
+TEST(GameTests, ASettlementAwayFromTheOwnRoadsIsRefused)
+{
+    TestGame t = GameAfterSetup();
+    ASSERT_TRUE(PlayUntilAffords(t, P1, Costs::SETTLEMENT));
+    const std::vector<VertexId> connected = t.game->GetBoard().GetLegalSettlementVertices(P1, true);
+    std::optional<VertexId> unconnected;
+    for (VertexId vertex : t.game->GetBoard().GetLegalSettlementVertices(P1, false))
+        if (std::ranges::find(connected, vertex) == connected.end())
+        {
+            unconnected = vertex;
+            break;
+        }
+    ASSERT_TRUE(unconnected.has_value());
+    const ResourceBundle hand = Hand(*t.game, P1);
+
+    EXPECT_EQ(t.game->BuildSettlement(P1, *unconnected), ActionResult::NOT_CONNECTED);
+    EXPECT_EQ(Hand(*t.game, P1), hand);
+    EXPECT_EQ(t.game->GetVisiblePoints(P1), 2);
+}
+
+TEST(GameTests, BuildingASettlementAtTheEndOfOwnRoadsAddsAPoint)
+{
+    TestGame t = GameAfterSetup();
+    const bool built = PlayUntil(t, P1, [&] {
+        if (!t.game->GetBoard().GetLegalSettlementVertices(P1, true).empty())
+            return TradeTowards(*t.game, P1, Costs::SETTLEMENT);
+        if (TradeTowards(*t.game, P1, Costs::ROAD))
+            t.game->BuildRoad(P1, t.game->GetBoard().GetLegalRoadEdges(P1).back());
+        return false;
+    });
+    ASSERT_TRUE(built);
+    const ResourceBundle hand = Hand(*t.game, P1);
+    const VertexId vertex = t.game->GetBoard().GetLegalSettlementVertices(P1, true).front();
+
+    ASSERT_EQ(t.game->BuildSettlement(P1, vertex), ActionResult::OK);
+
+    EXPECT_EQ(t.game->GetBoard().GetBuildingOwner(vertex), P1);
+    EXPECT_EQ(Hand(*t.game, P1), ResourceOps::Subtract(hand, Costs::SETTLEMENT));
+    EXPECT_EQ(t.game->GetPlayer(P1).SettlementsLeft(), 2);
+    EXPECT_EQ(t.game->GetVisiblePoints(P1), 3);
+}
+
+TEST(GameTests, ACityReplacesASettlementAndCountsTwoPoints)
+{
+    TestGame t = GameAfterSetup();
+    ASSERT_TRUE(PlayUntilAffords(t, P1, Costs::CITY));
+    const ResourceBundle hand = Hand(*t.game, P1);
+    const VertexId vertex = BuildingsOf(t.game->GetBoard(), P1).front();
+
+    ASSERT_EQ(t.game->BuildCity(P1, vertex), ActionResult::OK);
+
+    EXPECT_EQ(t.game->GetBoard().GetBuildingType(vertex), BuildingType::CITY);
+    EXPECT_EQ(Hand(*t.game, P1), ResourceOps::Subtract(hand, Costs::CITY));
+    EXPECT_EQ(t.game->GetPlayer(P1).CitiesLeft(), 3);
+    EXPECT_EQ(t.game->GetPlayer(P1).SettlementsLeft(), 4);
+    EXPECT_EQ(t.game->GetVisiblePoints(P1), 3);
+}
+
+TEST(GameTests, ACityOnAnOpponentsSettlementIsRefused)
+{
+    TestGame t = GameAfterSetup();
+    ASSERT_TRUE(PlayUntilAffords(t, P1, Costs::CITY));
+    const VertexId opponents = BuildingsOf(t.game->GetBoard(), P2).front();
+    const ResourceBundle hand = Hand(*t.game, P1);
+
+    EXPECT_EQ(t.game->BuildCity(P1, opponents), ActionResult::NO_SETTLEMENT_TO_UPGRADE);
+    EXPECT_EQ(Hand(*t.game, P1), hand);
+    EXPECT_EQ(t.game->GetBoard().GetBuildingType(opponents), BuildingType::SETTLEMENT);
+}
+
+TEST(GameTests, BuildingIsRefusedBeforeRolling)
+{
+    TestGame t = GameAfterSetup();
+    const EdgeId edge = t.game->GetBoard().GetLegalRoadEdges(P1).front();
+    EXPECT_EQ(t.game->BuildRoad(P1, edge), ActionResult::WRONG_PHASE);
+    EXPECT_EQ(t.game->BuildCity(P1, BuildingsOf(t.game->GetBoard(), P1).front()), ActionResult::WRONG_PHASE);
+}
+
+#pragma endregion
+
+#pragma region Development cards
+
+TEST(GameTests, BuyingADevelopmentCardPaysAndGivesOneCard)
+{
+    TestGame t = GameAfterSetup();
+    ASSERT_TRUE(PlayUntilAffords(t, P1, Costs::DEVELOPMENT_CARD));
+    const ResourceBundle hand = Hand(*t.game, P1);
+
+    ASSERT_EQ(t.game->BuyDevCard(P1), ActionResult::OK);
+
+    EXPECT_EQ(Hand(*t.game, P1), ResourceOps::Subtract(hand, Costs::DEVELOPMENT_CARD));
+    EXPECT_EQ(DevCardTotal(t.game->GetPlayer(P1)), 1);
+}
+
+TEST(GameTests, ACardBoughtThisTurnCannotBePlayed)
+{
+    TestGame t = GameAfterSetup();
+    ASSERT_TRUE(PlayUntilAffords(t, P1, Costs::DEVELOPMENT_CARD));
+    ASSERT_EQ(t.game->BuyDevCard(P1), ActionResult::OK);
+    const IPlayer& player = t.game->GetPlayer(P1);
+    const EdgeId edge = t.game->GetBoard().GetLegalRoadEdges(P1).front();
+
+    if (player.DevCardCount(DevCardType::KNIGHT) == 1)
+    {
+        EXPECT_EQ(t.game->PlayKnight(P1), ActionResult::CARD_NOT_PLAYABLE);
+    }
+    if (player.DevCardCount(DevCardType::ROAD_BUILDING) == 1)
+    {
+        EXPECT_EQ(t.game->PlayRoadBuilding(P1, edge, std::nullopt), ActionResult::CARD_NOT_PLAYABLE);
+    }
+    if (player.DevCardCount(DevCardType::YEAR_OF_PLENTY) == 1)
+    {
+        EXPECT_EQ(t.game->PlayYearOfPlenty(P1, ResourceType::ORE, ResourceType::ORE), ActionResult::CARD_NOT_PLAYABLE);
+    }
+    if (player.DevCardCount(DevCardType::MONOPOLY) == 1)
+    {
+        EXPECT_EQ(t.game->PlayMonopoly(P1, ResourceType::ORE), ActionResult::CARD_NOT_PLAYABLE);
+    }
+    EXPECT_EQ(DevCardTotal(player), 1);
+}
+
+TEST(GameTests, PlayingACardYouDoNotHaveIsRefused)
+{
+    TestGame t = GameAfterSetup();
+    EXPECT_EQ(t.game->PlayKnight(P1), ActionResult::CARD_NOT_PLAYABLE);
+    EXPECT_EQ(t.game->PlayMonopoly(P1, ResourceType::ORE), ActionResult::WRONG_PHASE);
+    EXPECT_EQ(t.game->PlayKnight(P2), ActionResult::NOT_YOUR_TURN);
+    Roll(t, 2);
+    EXPECT_EQ(t.game->PlayMonopoly(P1, ResourceType::ORE), ActionResult::CARD_NOT_PLAYABLE);
+    EXPECT_EQ(t.game->PlayYearOfPlenty(P1, ResourceType::ORE, ResourceType::WOOD), ActionResult::CARD_NOT_PLAYABLE);
+}
+
+TEST(GameTests, AKnightPlayedBeforeRollingMovesTheRobberThenTheTurnContinuesWithTheRoll)
+{
+    TestGame t = GameAfterSetup();
+    const bool hasKnight = PlayUntil(t, P1, [&] {
+        while (t.game->GetPlayer(P1).DevCardCount(DevCardType::KNIGHT) == 0 &&
+               TradeTowards(*t.game, P1, Costs::DEVELOPMENT_CARD))
+            t.game->BuyDevCard(P1);
+        return t.game->GetPlayer(P1).DevCardCount(DevCardType::KNIGHT) > 0;
+    }, 600);
+    ASSERT_TRUE(hasKnight);
+    PassTo(t, P1);
+    const int knights = t.game->GetPlayer(P1).DevCardCount(DevCardType::KNIGHT);
+
+    ASSERT_EQ(t.game->PlayKnight(P1), ActionResult::OK);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::MOVE_ROBBER);
+    EXPECT_EQ(t.game->GetPlayer(P1).KnightsPlayed(), 1);
+    EXPECT_EQ(t.game->GetPlayer(P1).DevCardCount(DevCardType::KNIGHT), knights - 1);
+
+    const std::optional<HexId> empty = HexWith(*t.game, [](const std::vector<PlayerId>& players) {
+        return players.empty();
+    });
+    ASSERT_TRUE(empty.has_value());
+    ASSERT_EQ(t.game->MoveRobber(P1, *empty), ActionResult::OK);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::ROLL_DICE);
+}
+
+#pragma endregion
+
+#pragma region Trades
+
+TEST(GameTests, AnAcceptedOfferSwapsExactlyTheOfferedCards)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 2);
+    const std::optional<ResourceType> give = AnyResourceIn(Hand(*t.game, P1));
+    const std::optional<ResourceType> want = AnyResourceIn(Hand(*t.game, P2));
+    ASSERT_TRUE(give && want);
+    const TradeOffer offer{P1, ResourceOps::Single(*give), ResourceOps::Single(*want)};
+    const ResourceBundle proposerHand = Hand(*t.game, P1);
+    const ResourceBundle accepterHand = Hand(*t.game, P2);
+
+    ASSERT_EQ(t.game->ProposeTrade(P1, offer), ActionResult::OK);
+    EXPECT_EQ(t.game->GetPlayersWhoCanAnswerTrade(), (std::vector<PlayerId>{P2, P3}));
+    ASSERT_EQ(t.game->AcceptTrade(P2), ActionResult::OK);
+
+    EXPECT_EQ(Hand(*t.game, P1),
+              ResourceOps::Add(ResourceOps::Subtract(proposerHand, offer.fromProposer), offer.fromTarget));
+    EXPECT_EQ(Hand(*t.game, P2),
+              ResourceOps::Add(ResourceOps::Subtract(accepterHand, offer.fromTarget), offer.fromProposer));
+    EXPECT_FALSE(t.game->GetPendingTrade().has_value());
+}
+
+TEST(GameTests, AnOfferRejectedByEveryoneCloses)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 2);
+    const std::optional<ResourceType> give = AnyResourceIn(Hand(*t.game, P1));
+    ASSERT_TRUE(give.has_value());
+    const TradeOffer offer{P1, ResourceOps::Single(*give), ResourceOps::Single(ResourceType::ORE)};
+    ASSERT_EQ(t.game->ProposeTrade(P1, offer), ActionResult::OK);
+
+    ASSERT_EQ(t.game->RejectTrade(P2), ActionResult::OK);
+    EXPECT_TRUE(t.game->GetPendingTrade().has_value());
+    EXPECT_EQ(t.game->GetPlayersWhoCanAnswerTrade(), (std::vector<PlayerId>{P3}));
+    EXPECT_EQ(t.game->RejectTrade(P2), ActionResult::TRADE_NOT_FOR_YOU);
+
+    ASSERT_EQ(t.game->RejectTrade(P3), ActionResult::OK);
+    EXPECT_FALSE(t.game->GetPendingTrade().has_value());
+}
+
+TEST(GameTests, TheProposerCannotAnswerTheirOwnOffer)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 2);
+    const std::optional<ResourceType> give = AnyResourceIn(Hand(*t.game, P1));
+    ASSERT_TRUE(give.has_value());
+    ASSERT_EQ(t.game->ProposeTrade(P1, TradeOffer{P1, ResourceOps::Single(*give), ResourceOps::Single(ResourceType::ORE)}),
+              ActionResult::OK);
+    EXPECT_EQ(t.game->AcceptTrade(P1), ActionResult::TRADE_NOT_FOR_YOU);
+    EXPECT_EQ(t.game->AcceptTrade(UNKNOWN), ActionResult::TRADE_NOT_FOR_YOU);
+}
+
+TEST(GameTests, OnlyOneOfferCanBeOpen)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 2);
+    const std::optional<ResourceType> give = AnyResourceIn(Hand(*t.game, P1));
+    ASSERT_TRUE(give.has_value());
+    const TradeOffer offer{P1, ResourceOps::Single(*give), ResourceOps::Single(ResourceType::ORE)};
+    ASSERT_EQ(t.game->ProposeTrade(P1, offer), ActionResult::OK);
+    EXPECT_EQ(t.game->ProposeTrade(P1, offer), ActionResult::TRADE_ALREADY_PENDING);
+}
+
+TEST(GameTests, EndingTheTurnWithdrawsTheOpenOffer)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 2);
+    const std::optional<ResourceType> give = AnyResourceIn(Hand(*t.game, P1));
+    ASSERT_TRUE(give.has_value());
+    ASSERT_EQ(t.game->ProposeTrade(P1, TradeOffer{P1, ResourceOps::Single(*give), ResourceOps::Single(ResourceType::ORE)}),
+              ActionResult::OK);
+    ASSERT_EQ(t.game->EndTurn(P1), ActionResult::OK);
+    EXPECT_FALSE(t.game->GetPendingTrade().has_value());
+    EXPECT_TRUE(t.game->GetPlayersWhoCanAnswerTrade().empty());
+}
+
+TEST(GameTests, OfferingCardsYouDoNotHaveIsRefused)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 2);
+    const std::optional<ResourceType> missing = AnyResourceMissingFrom(Hand(*t.game, P1));
+    ASSERT_TRUE(missing.has_value());
+    EXPECT_EQ(t.game->ProposeTrade(P1, TradeOffer{P1, ResourceOps::Single(*missing), ResourceOps::Single(ResourceType::ORE)}),
+              ActionResult::NOT_ENOUGH_RESOURCES);
+    EXPECT_FALSE(t.game->GetPendingTrade().has_value());
+}
+
+TEST(GameTests, BankTradesUseTheBestRateFromThePlayersPorts)
+{
+    TestGame t = GameAfterSetup();
+    std::optional<ResourceType> give;
+    ASSERT_TRUE(PlayUntil(t, P1, [&] {
+        for (ResourceType type : ALL_RESOURCE_TYPES)
+            if (ResourceOps::Get(Hand(*t.game, P1), type) >= 4)
+                give = type;
+        return give.has_value();
+    }));
+    const ResourceType receive = *give == ResourceType::ORE ? ResourceType::WOOD : ResourceType::ORE;
+    int rate = 4;
+    for (PortType port : t.game->GetBoard().GetPortsOfPlayer(P1))
+    {
+        if (port == PortType::GENERIC)
+            rate = std::min(rate, 3);
+        else if (ResourceOfPort(port) == *give)
+            rate = 2;
+    }
+    const ResourceBundle hand = Hand(*t.game, P1);
+
+    ASSERT_EQ(t.game->TradeWithBank(P1, *give, receive), ActionResult::OK);
+
+    EXPECT_EQ(Hand(*t.game, P1),
+              ResourceOps::Add(ResourceOps::Subtract(hand, ResourceOps::Single(*give, rate)), ResourceOps::Single(receive)));
+}
+
+TEST(GameTests, BankTradesOfTheSameResourceOrWithoutTheCardsAreRefused)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 2);
+    const std::optional<ResourceType> missing = AnyResourceMissingFrom(Hand(*t.game, P1));
+    ASSERT_TRUE(missing.has_value());
+    const ResourceBundle hand = Hand(*t.game, P1);
+    EXPECT_EQ(t.game->TradeWithBank(P1, ResourceType::WOOD, ResourceType::WOOD), ActionResult::INVALID_TRADE);
+    const ResourceType other = *missing == ResourceType::ORE ? ResourceType::WOOD : ResourceType::ORE;
+    EXPECT_EQ(t.game->TradeWithBank(P1, *missing, other), ActionResult::NOT_ENOUGH_RESOURCES);
+    EXPECT_EQ(Hand(*t.game, P1), hand);
+}
+
+#pragma endregion
+
+#pragma region Observers
+
+TEST(GameTests, ANormalRollAnnouncesTheDiceThenTheResourcesThenTheNewPhaseOnce)
+{
+    TestGame t = GameAfterSetup();
+    StrictMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    {
+        InSequence order;
+        EXPECT_CALL(observer, OnDiceRolled(P1, _)).Times(1);
+        EXPECT_CALL(observer, OnResourceDistributed(_, _)).Times(AnyNumber());
+        EXPECT_CALL(observer, OnPhaseChanged(GamePhase::MAIN)).Times(1);
+    }
+    Roll(t, 8);
+}
+
+TEST(GameTests, EndingTheTurnAnnouncesTheNextPlayerThenTheRollPhase)
+{
+    TestGame t = GameAfterSetup();
+    Roll(t, 2);
+    StrictMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    {
+        InSequence order;
+        EXPECT_CALL(observer, OnTurnChanged(P2)).Times(1);
+        EXPECT_CALL(observer, OnPhaseChanged(GamePhase::ROLL_DICE)).Times(1);
+    }
+    ASSERT_EQ(t.game->EndTurn(P1), ActionResult::OK);
+}
+
+TEST(GameTests, SetupAnnouncesEachChangeOfPlayerAndTheEndOnce)
+{
+    TestGame t = MakeGame();
+    NiceMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    {
+        InSequence order;
+        EXPECT_CALL(observer, OnTurnChanged(P2));
+        EXPECT_CALL(observer, OnTurnChanged(P3));
+        EXPECT_CALL(observer, OnTurnChanged(P2));
+        EXPECT_CALL(observer, OnTurnChanged(P1));
+        EXPECT_CALL(observer, OnPhaseChanged(GamePhase::ROLL_DICE)).Times(1);
+    }
+    EXPECT_CALL(observer, OnBuildingBuilt(_, BuildingType::SETTLEMENT, _)).Times(6);
+    EXPECT_CALL(observer, OnRoadBuilt(_, _)).Times(6);
+    FinishSetup(*t.game);
+}
+
+TEST(GameTests, ARefusedActionAnnouncesNothing)
+{
+    TestGame t = GameAfterSetup();
+    StrictMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    EXPECT_EQ(t.game->RollDice(P2), ActionResult::NOT_YOUR_TURN);
+    EXPECT_EQ(t.game->EndTurn(P1), ActionResult::WRONG_PHASE);
+    EXPECT_EQ(t.game->BuyDevCard(P1), ActionResult::WRONG_PHASE);
+}
+
+TEST(GameTests, AnObserverAddedTwiceIsNotifiedOnce)
+{
+    TestGame t = GameAfterSetup();
+    NiceMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    t.game->AddObserver(&observer);
+    EXPECT_CALL(observer, OnDiceRolled(_, _)).Times(1);
+    EXPECT_CALL(observer, OnPhaseChanged(_)).Times(1);
+    Roll(t, 2);
+}
+
+TEST(GameTests, ANullObserverIsIgnored)
+{
+    TestGame t = GameAfterSetup();
+    t.game->AddObserver(nullptr);
+    Roll(t, 2);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::MAIN);
+}
+
+TEST(GameTests, ARemovedObserverIsNotNotified)
+{
+    TestGame t = GameAfterSetup();
+    StrictMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    t.game->RemoveObserver(&observer);
+    Roll(t, 2);
+}
+
+TEST(GameTests, AnObserverRemovingItselfDuringANotificationDoesNotDisturbTheOthers)
+{
+    TestGame t = GameAfterSetup();
+    NiceMock<MockGameObserver> leaving;
+    NiceMock<MockGameObserver> staying;
+    t.game->AddObserver(&leaving);
+    t.game->AddObserver(&staying);
+    EXPECT_CALL(leaving, OnDiceRolled(_, _)).WillOnce([&](PlayerId, DiceRoll) { t.game->RemoveObserver(&leaving); });
+    EXPECT_CALL(leaving, OnPhaseChanged(_)).Times(0);
+    EXPECT_CALL(staying, OnDiceRolled(_, _)).Times(1);
+    EXPECT_CALL(staying, OnPhaseChanged(GamePhase::MAIN)).Times(1);
+    Roll(t, 2);
+}
+
+#pragma endregion

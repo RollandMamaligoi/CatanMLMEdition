@@ -1,5 +1,4 @@
 #include "players/Player.h"
-#include "structs/Standing.h"
 #include "players/TitleTracker.h"
 
 #include <gtest/gtest.h>
@@ -13,6 +12,7 @@ constexpr PlayerId ALICE{0};
 constexpr PlayerId BOB{1};
 constexpr PlayerId CAROL{2};
 
+using Standing = TitleTracker::Standing;
 using Standings = std::vector<Standing>;
 } // namespace
 
