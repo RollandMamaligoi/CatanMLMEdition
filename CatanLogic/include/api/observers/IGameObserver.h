@@ -1,5 +1,5 @@
 #pragma once
-#include "api/ForwardDeclarations.h"
+#include "api/structs/ResourceBundle.h"
 #include "api/IDice.h"
 #include "api/structs/EdgeId.h"
 #include "api/structs/HexId.h"
@@ -27,7 +27,7 @@ namespace CatanGame {
         virtual void OnResourceDistributed(PlayerId playerId, const ResourceBundle& received) = 0;
         virtual void OnTradeProposed(const TradeOffer& offer) = 0;
         virtual void OnTradeCompleted(const TradeOffer& offer) = 0;
-        virtual void OnTradeRejected(const TradeOffer& offer) = 0;
+        virtual void OnTradeRejected(const TradeOffer& offer, const std::vector<PlayerId>& remainingPlayers) = 0;
         virtual void OnLongestRoadChanged(PlayerId playerId) = 0;
         virtual void OnLargestArmyChanged(PlayerId playerId) = 0;
         virtual void OnGameWon(PlayerId playerId) = 0;

@@ -6,8 +6,6 @@ namespace CatanGame
 {
 namespace
 {
-using Standing = TitleTracker::Standing;
-
 int ValueOf(const std::vector<Standing>& standings, PlayerId player)
 {
     const auto found = std::ranges::find(standings, player, &Standing::player);

@@ -1,6 +1,7 @@
 #pragma once
 #include "api/structs/PlayerId.h"
 #include "players/Player.h"
+#include "structs/Standing.h"
 
 #include <optional>
 #include <vector>
@@ -16,13 +17,6 @@ class TitleTracker
     static constexpr int MIN_ROADS_FOR_LONGEST_ROAD = 5;
     static constexpr int TITLE_VICTORY_POINTS = 2;
     static constexpr int VICTORY_POINTS_TO_WIN = 10;
-
-    // One player's number: knights played, or length of their longest continuous road.
-    struct Standing
-    {
-        PlayerId player;
-        int value;
-    };
 
 #pragma region Titles
     // The tile goes to the first player with at least 3 knights, and only changes hands when another player
