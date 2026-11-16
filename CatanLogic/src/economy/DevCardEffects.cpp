@@ -34,4 +34,31 @@ int ApplyMonopoly(std::span<Player> players, PlayerId beneficiary, ResourceType 
     receiver->AddResources(ResourceOps::Single(type, cardsTaken));
     return cardsTaken;
 }
+
+ActionResult ApplyRoadBuilding(Player& player, Board& board, EdgeId first, std::optional<EdgeId> second)
+{
+    const int roadsLeft = player.RoadsLeft();
+    const int roadsToPlace = second ? 2 : 1;
+    if (roadsLeft < roadsToPlace)
+        return ActionResult::NO_PIECES_LEFT;
+    if (roadsLeft >= 2 && !second)
+        return ActionResult::INVALID_POSITION;
+
+    // Try both roads on a copy first, so a bad second road leaves the real board untouched.
+    Board trial = board;
+    if (const ActionResult result = trial.PlaceRoad(player.Id(), first); result != ActionResult::OK)
+        return result;
+    if (second)
+        if (const ActionResult result = trial.PlaceRoad(player.Id(), *second); result != ActionResult::OK)
+            return result;
+
+    board.PlaceRoad(player.Id(), first);
+    player.TakeRoad();
+    if (second)
+    {
+        board.PlaceRoad(player.Id(), *second);
+        player.TakeRoad();
+    }
+    return ActionResult::OK;
+}
 } // namespace CatanGame::DevCardEffects
