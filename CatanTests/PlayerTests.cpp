@@ -1,4 +1,5 @@
 #include "api/IPlayer.h"
+#include "economy/Bank.h"
 #include "economy/Costs.h"
 #include "economy/ResourceOps.h"
 #include "players/Player.h"
@@ -104,6 +105,92 @@ TEST(PlayerTests, CannotAffordWhenOneCardShort)
     player.AddResources(ResourceBundle{0, 0, 0, 0, 1});
     EXPECT_TRUE(player.CanAfford(Costs::CITY));
 }
+#pragma endregion
+
+#pragma region Paying
+
+namespace
+{
+// A player holding `hand`, with the same cards taken out of `bank`, as in a real game.
+Player MakePlayerHolding(const ResourceBundle& hand, Bank& bank)
+{
+    Player player(PLAYER_ID);
+    bank.Withdraw(hand);
+    player.AddResources(hand);
+    return player;
+}
+} // namespace
+
+TEST(PlayerTests, PayingMovesTheCostFromTheHandToTheBank)
+{
+    Bank bank;
+    Player player = MakePlayerHolding(ResourceBundle{2, 2, 1, 1, 0}, bank);
+    const int bankBefore = ResourceOps::Total(bank.Stock());
+
+    EXPECT_TRUE(player.Pay(bank, Costs::SETTLEMENT));
+
+    EXPECT_EQ(player.Hand(), (ResourceBundle{1, 1, 0, 0, 0}));
+    EXPECT_EQ(ResourceOps::Total(bank.Stock()), bankBefore + 4);
+    EXPECT_EQ(bank.Available(ResourceType::SHEEP), 19);
+    EXPECT_EQ(bank.Available(ResourceType::WOOD), 19 - 2 + 1);
+}
+
+TEST(PlayerTests, PayingExactlyTheHandLeavesItEmpty)
+{
+    Bank bank;
+    Player player = MakePlayerHolding(Costs::CITY, bank);
+    EXPECT_TRUE(player.Pay(bank, Costs::CITY));
+    EXPECT_EQ(player.HandSize(), 0);
+    EXPECT_EQ(bank.Stock(), (ResourceBundle{19, 19, 19, 19, 19}));
+}
+
+TEST(PlayerTests, ACostOneCardBeyondTheHandChangesNothing)
+{
+    Bank bank;
+    Player player = MakePlayerHolding(ResourceBundle{0, 0, 0, 2, 2}, bank); // a city needs 3 ore
+    const ResourceBundle bankBefore = bank.Stock();
+
+    EXPECT_FALSE(player.Pay(bank, Costs::CITY));
+
+    EXPECT_EQ(player.Hand(), (ResourceBundle{0, 0, 0, 2, 2}));
+    EXPECT_EQ(bank.Stock(), bankBefore);
+}
+
+TEST(PlayerTests, ANegativeCostChangesNothing)
+{
+    Bank bank;
+    Player player = MakePlayerHolding(ResourceBundle{3, 3, 3, 3, 3}, bank);
+    const ResourceBundle bankBefore = bank.Stock();
+
+    EXPECT_FALSE(player.Pay(bank, ResourceBundle{1, -1, 0, 0, 0}));
+
+    EXPECT_EQ(player.Hand(), (ResourceBundle{3, 3, 3, 3, 3}));
+    EXPECT_EQ(bank.Stock(), bankBefore);
+}
+
+TEST(PlayerTests, AnEmptyCostSucceedsAndChangesNothing)
+{
+    Bank bank;
+    Player player = MakePlayerHolding(ResourceBundle{1, 1, 1, 1, 1}, bank);
+    const ResourceBundle bankBefore = bank.Stock();
+
+    EXPECT_TRUE(player.Pay(bank, ResourceBundle{}));
+
+    EXPECT_EQ(player.HandSize(), 5);
+    EXPECT_EQ(bank.Stock(), bankBefore);
+}
+
+TEST(PlayerTests, EveryCostFromTheCostCardCanBePaidInOnePurchase)
+{
+    Bank bank;
+    Player player = MakePlayerHolding(ResourceBundle{1, 1, 2, 3, 4}, bank);
+    EXPECT_TRUE(player.Pay(bank, Costs::ROAD));
+    EXPECT_TRUE(player.Pay(bank, Costs::DEVELOPMENT_CARD));
+    EXPECT_TRUE(player.Pay(bank, Costs::CITY));
+    EXPECT_EQ(player.Hand(), (ResourceBundle{0, 0, 1, 0, 0}));
+    EXPECT_FALSE(player.Pay(bank, Costs::DEVELOPMENT_CARD));
+}
+
 #pragma endregion
 
 #pragma region Pieces

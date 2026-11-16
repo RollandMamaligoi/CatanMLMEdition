@@ -3,6 +3,7 @@
 #include "api/enums/DevCardType.h"
 #include "api/structs/PlayerId.h"
 #include "api/structs/ResourceBundle.h"
+#include "economy/Bank.h"
 
 #include <map>
 
@@ -30,6 +31,10 @@ class Player : public IPlayer
     // if the hand does not hold every card (partial removals never happen).
     bool AddResources(const ResourceBundle& cards);
     bool RemoveResources(const ResourceBundle& cards);
+
+    // Pays a cost: the cards leave the hand and go back to the bank, in one step.
+    // Returns false and changes nothing if the player cannot afford it, or if `cost` has a negative entry.
+    bool Pay(Bank& bank, const ResourceBundle& cost);
 #pragma endregion
 
 #pragma region Pieces

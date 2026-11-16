@@ -54,6 +54,15 @@ bool Player::RemoveResources(const ResourceBundle& cards)
     return true;
 }
 
+bool Player::Pay(Bank& bank, const ResourceBundle& cost)
+{
+    if (!CanAfford(cost))
+        return false;
+    RemoveResources(cost);
+    bank.Deposit(cost);
+    return true;
+}
+
 #pragma endregion
 
 #pragma region Pieces
