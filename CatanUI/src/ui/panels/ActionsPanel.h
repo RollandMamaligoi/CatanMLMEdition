@@ -16,7 +16,7 @@ class ActionsPanel
                                      std::optional<PlayerIntent> pendingPlacement, const UiFonts& fonts) const;
 
   private:
-    static bool DrawIntentButton(PlayerIntent intent, bool isAvailable, bool isActive, float width);
+    static bool DrawIntentButton(const char* label, bool isAvailable, bool isActive, float width);
 };
 
 } // namespace catan::ui

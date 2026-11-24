@@ -19,7 +19,7 @@ using LatticePoint = std::pair<int, int>;
 constexpr std::array<LatticePoint, kHexSideCount> kCornerLatticeOffsets{
     {{0, -2}, {1, -1}, {1, 1}, {0, 2}, {-1, 1}, {-1, -1}}};
 
-constexpr std::array<HexCoord, kHexSideCount> kNeighborOffsets{{{1, 0}, {1, -1}, {0, -1}, {-1, 0}, {-1, 1}, {0, 1}}};
+constexpr float kHarborMargin = 0.85f;
 
 LatticePoint GetCornerLatticePoint(HexCoord coord, int corner)
 {
@@ -32,18 +32,12 @@ float CornerAngle(int corner)
     return std::numbers::pi_v<float> / 180.0f * (60.0f * static_cast<float>(corner) - 90.0f);
 }
 
-bool ContainsCoord(const std::vector<HexCoord>& coords, HexCoord coord)
-{
-    return std::ranges::find(coords, coord) != coords.end();
-}
-
 } // namespace
 
 BoardGeometry::BoardGeometry(std::span<const TileSnapshot> tiles)
 {
     std::map<LatticePoint, int> vertexAtPoint;
     std::map<std::pair<int, int>, int> edgeBetween;
-    std::vector<HexCoord> landHexes;
 
     for (const TileSnapshot& tile : tiles)
     {
@@ -78,33 +72,21 @@ BoardGeometry::BoardGeometry(std::span<const TileSnapshot> tiles)
         m_tileCenters.push_back(center);
         m_tileCorners.push_back(cornerIds);
         m_tileSides.push_back(sideIds);
-        landHexes.push_back(tile.coord);
     }
 
-    for (const HexCoord land : landHexes)
+    if (m_vertexPositions.empty())
     {
-        for (const HexCoord offset : kNeighborOffsets)
-        {
-            const HexCoord neighbor{land.q + offset.q, land.r + offset.r};
-            if (!ContainsCoord(landHexes, neighbor) && !ContainsCoord(m_seaHexes, neighbor))
-            {
-                m_seaHexes.push_back(neighbor);
-            }
-        }
+        return;
     }
-
     Vec2 min{FLT_MAX, FLT_MAX};
     Vec2 max{-FLT_MAX, -FLT_MAX};
-    const auto includeHex = [&](HexCoord coord) {
-        for (const Vec2 corner : GetHexCorners(GetHexCenter(coord)))
-        {
-            min = {std::min(min.x, corner.x), std::min(min.y, corner.y)};
-            max = {std::max(max.x, corner.x), std::max(max.y, corner.y)};
-        }
-    };
-    std::ranges::for_each(landHexes, includeHex);
-    std::ranges::for_each(m_seaHexes, includeHex);
-    m_bounds = landHexes.empty() ? Rect{} : Rect{min.x, min.y, max.x - min.x, max.y - min.y};
+    for (const Vec2 vertex : m_vertexPositions)
+    {
+        min = {std::min(min.x, vertex.x), std::min(min.y, vertex.y)};
+        max = {std::max(max.x, vertex.x), std::max(max.y, vertex.y)};
+    }
+    m_bounds = {min.x - kHarborMargin, min.y - kHarborMargin, max.x - min.x + 2.0f * kHarborMargin,
+                max.y - min.y + 2.0f * kHarborMargin};
 }
 
 Vec2 BoardGeometry::GetHexCenter(HexCoord coord)
@@ -173,11 +155,6 @@ Vec2 BoardGeometry::GetVertexPosition(int vertexId) const
 const Segment& BoardGeometry::GetEdgeSegment(int edgeId) const
 {
     return m_edgeSegments.at(static_cast<std::size_t>(edgeId));
-}
-
-const std::vector<HexCoord>& BoardGeometry::GetSeaHexes() const
-{
-    return m_seaHexes;
 }
 
 const Rect& BoardGeometry::GetBounds() const

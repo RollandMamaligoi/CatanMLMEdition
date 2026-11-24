@@ -107,6 +107,11 @@ struct PlayerSnapshot
     PlayerColor color = PlayerColor::Red;
     int victoryPoints = 0;
     std::array<int, kResourceCount> resources{};
+    int remainingRoads = 0;
+    int remainingSettlements = 0;
+    int remainingCities = 0;
+    int knights = 0;
+    int longestRoadLength = 0;
 
     int GetTotalResources() const
     {
@@ -123,6 +128,7 @@ struct GameSnapshot
     std::vector<RoadSnapshot> roads;
     std::vector<PlayerSnapshot> players;
     int currentPlayerIndex = 0;
+    std::optional<int> longestRoadHolderIndex;
     std::optional<TurnStep> turnStep;
     std::optional<DiceRoll> lastRoll;
 

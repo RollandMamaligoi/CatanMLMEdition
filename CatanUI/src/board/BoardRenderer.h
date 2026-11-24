@@ -18,7 +18,7 @@ class BoardRenderer
 {
   public:
     BoardRenderer(const GameSnapshot& snapshot, const BoardGeometry& geometry, const BoardViewport& viewport,
-                  SdlPainter& shapes, ImDrawList& labels, ImFont* labelFont);
+                  const Rect& area, SdlPainter& shapes, ImDrawList& labels, ImFont* labelFont);
 
     void Draw(const BoardHighlight& highlight);
 
@@ -51,6 +51,7 @@ class BoardRenderer
     const GameSnapshot& m_snapshot;
     const BoardGeometry& m_geometry;
     const BoardViewport& m_viewport;
+    const Rect& m_area;
     SdlPainter& m_shapes;
     ImDrawList& m_labels;
     ImFont* m_labelFont;

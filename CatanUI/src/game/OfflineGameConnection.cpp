@@ -7,6 +7,15 @@
 namespace catan::ui
 {
 
+namespace
+{
+
+constexpr int kStartingRoads = 15;
+constexpr int kStartingSettlements = 5;
+constexpr int kStartingCities = 4;
+
+} // namespace
+
 OfflineGameConnection::OfflineGameConnection() : m_snapshot(CreateDefaultBoard())
 {
 }
@@ -34,7 +43,13 @@ void OfflineGameConnection::StartGame(const std::vector<std::string>& playerName
     m_snapshot = CreateDefaultBoard();
     for (std::size_t i = 0; i < playerNames.size(); ++i)
     {
-        m_snapshot.players.push_back({playerNames[i], static_cast<PlayerColor>(i)});
+        PlayerSnapshot player;
+        player.name = playerNames[i];
+        player.color = static_cast<PlayerColor>(i);
+        player.remainingRoads = kStartingRoads;
+        player.remainingSettlements = kStartingSettlements;
+        player.remainingCities = kStartingCities;
+        m_snapshot.players.push_back(player);
     }
     NotifyListeners([](IGameListener& listener) { listener.OnGameStarted(); });
 }

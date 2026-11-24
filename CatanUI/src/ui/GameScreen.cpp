@@ -177,7 +177,7 @@ void GameScreen::DrawBoard(const Rect& area, SdlPainter& boardPainter)
     }
     ImGui::PopStyleVar();
 
-    BoardRenderer renderer(m_connection->GetSnapshot(), m_boardGeometry, m_boardViewport, boardPainter,
+    BoardRenderer renderer(m_connection->GetSnapshot(), m_boardGeometry, m_boardViewport, area, boardPainter,
                            *ImGui::GetBackgroundDrawList(), m_fonts.bold);
     renderer.Draw(m_boardInteraction.CreateHighlight(GetCurrentPlayerColor()));
 }
