@@ -16,7 +16,6 @@ namespace
 {
 
 constexpr float kTileOutlineWidth = 0.055f;
-constexpr float kSeaOutlineWidth = 0.025f;
 constexpr float kMotifDistance = 0.58f;
 constexpr float kMotifSize = 0.12f;
 constexpr int kMotifSlotCount = 6;
@@ -66,9 +65,10 @@ Vec2 MotifSlotOffset(int slot)
 } // namespace
 
 BoardRenderer::BoardRenderer(const GameSnapshot& snapshot, const BoardGeometry& geometry,
-                             const BoardViewport& viewport, SdlPainter& shapes, ImDrawList& labels, ImFont* labelFont)
-    : m_snapshot(snapshot), m_geometry(geometry), m_viewport(viewport), m_shapes(shapes), m_labels(labels),
-      m_labelFont(labelFont)
+                             const BoardViewport& viewport, const Rect& area, SdlPainter& shapes, ImDrawList& labels,
+                             ImFont* labelFont)
+    : m_snapshot(snapshot), m_geometry(geometry), m_viewport(viewport), m_area(area), m_shapes(shapes),
+      m_labels(labels), m_labelFont(labelFont)
 {
 }
 
@@ -94,12 +94,7 @@ void BoardRenderer::Draw(const BoardHighlight& highlight)
 
 void BoardRenderer::DrawSea()
 {
-    for (const HexCoord coord : m_geometry.GetSeaHexes())
-    {
-        const Vec2 center = BoardGeometry::GetHexCenter(coord);
-        FillHexagon(center, 1.0f, palette::kSea);
-        OutlineHexagon(center, 1.0f, kSeaOutlineWidth, palette::kSeaOutline);
-    }
+    m_shapes.FillRect(m_area, palette::kSea);
 }
 
 void BoardRenderer::DrawLandTile(int tileIndex, const TileSnapshot& tile)

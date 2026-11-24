@@ -4,7 +4,9 @@
 #include "ui/Labels.h"
 #include "ui/Palette.h"
 
+#include <algorithm>
 #include <format>
+#include <iterator>
 
 namespace catan::ui
 {
@@ -14,6 +16,27 @@ namespace
 
 constexpr Color kCurrentPlayerBackground{58, 72, 98};
 constexpr Color kOtherPlayerBackground{34, 42, 58};
+constexpr int kInfoLineCount = 4;
+
+void DrawCrown(float size)
+{
+    const Vec2 topLeft = ToVec2(ImGui::GetCursorScreenPos());
+    const float top = topLeft.y + (ImGui::GetTextLineHeight() - size) * 0.5f;
+    const auto at = [&](float x, float y) { return ImVec2(topLeft.x + x * size, top + y * size); };
+    const ImVec2 outline[] = {at(0.0f, 1.0f),  at(0.0f, 0.3f), at(0.25f, 0.6f), at(0.5f, 0.15f),
+                              at(0.75f, 0.6f), at(1.0f, 0.3f), at(1.0f, 1.0f)};
+
+    ImDrawList& drawList = *ImGui::GetWindowDrawList();
+    drawList.AddConcavePolyFilled(outline, static_cast<int>(std::size(outline)), ToImU32(palette::kCrownGold));
+    drawList.AddPolyline(outline, static_cast<int>(std::size(outline)), ToImU32(palette::kCrownOutline),
+                         ImDrawFlags_Closed, std::max(1.0f, size * 0.07f));
+    for (const ImVec2 tip : {at(0.0f, 0.3f), at(0.5f, 0.15f), at(1.0f, 0.3f)})
+    {
+        drawList.AddCircleFilled(tip, size * 0.1f, ToImU32(palette::kCrownGold));
+    }
+    ImGui::Dummy(ImVec2(size, ImGui::GetTextLineHeight()));
+    ImGui::SetItemTooltip("Longest road");
+}
 
 } // namespace
 
@@ -29,16 +52,18 @@ void PlayersPanel::Draw(const Rect& area, const GameSnapshot& snapshot, const Ui
     for (std::size_t i = 0; i < snapshot.players.size(); ++i)
     {
         const int playerIndex = static_cast<int>(i);
-        DrawPlayerCard(playerIndex, snapshot.players[i], playerIndex == snapshot.currentPlayerIndex, fonts);
+        DrawPlayerCard(playerIndex, snapshot.players[i], playerIndex == snapshot.currentPlayerIndex,
+                       snapshot.longestRoadHolderIndex == playerIndex, fonts);
     }
 }
 
 void PlayersPanel::DrawPlayerCard(int playerIndex, const PlayerSnapshot& player, bool isCurrentPlayer,
-                                  const UiFonts& fonts)
+                                  bool hasLongestRoad, const UiFonts& fonts)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float stripWidth = ImGui::GetFontSize() * 0.4f;
-    const float cardHeight = ImGui::GetTextLineHeightWithSpacing() * 3.2f + style.WindowPadding.y * 2.0f;
+    const float cardHeight =
+        ImGui::GetTextLineHeightWithSpacing() * (kInfoLineCount + 0.2f) + style.WindowPadding.y * 2.0f;
     const Color playerColor = palette::ForPlayer(player.color);
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg,
@@ -56,6 +81,11 @@ void PlayersPanel::DrawPlayerCard(int playerIndex, const PlayerSnapshot& player,
         const ScopedFont nameFont(fonts.bold, 1.1f);
         ImGui::TextUnformatted(player.name.c_str());
     }
+    if (hasLongestRoad)
+    {
+        ImGui::SameLine();
+        DrawCrown(ImGui::GetFontSize() * 1.1f);
+    }
     if (isCurrentPlayer)
     {
         ImGui::SameLine();
@@ -63,6 +93,7 @@ void PlayersPanel::DrawPlayerCard(int playerIndex, const PlayerSnapshot& player,
     }
     ImGui::TextDisabled("%s", labels::ForPlayerColor(player.color));
     ImGui::Text("Points: %d   Cards: %d", player.victoryPoints, player.GetTotalResources());
+    ImGui::Text("Knights: %d   Longest road: %d", player.knights, player.longestRoadLength);
     ImGui::Unindent(stripWidth);
 
     ImGui::EndChild();

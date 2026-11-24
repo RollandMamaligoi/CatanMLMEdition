@@ -4,6 +4,8 @@
 #include "ui/Labels.h"
 
 #include <array>
+#include <format>
+#include <string>
 #include <vector>
 
 namespace catan::ui
@@ -29,6 +31,29 @@ const std::array<IntentGroup, 3> kIntentGroups{{
     {"Trade and robber", {PlayerIntent::Trade, PlayerIntent::MoveRobber}},
 }};
 
+std::optional<int> GetRemainingPieces(const PlayerSnapshot& player, PlayerIntent intent)
+{
+    switch (intent)
+    {
+    case PlayerIntent::BuildRoad:
+        return player.remainingRoads;
+    case PlayerIntent::BuildSettlement:
+        return player.remainingSettlements;
+    case PlayerIntent::BuildCity:
+        return player.remainingCities;
+    default:
+        return std::nullopt;
+    }
+}
+
+std::string GetButtonLabel(const GameSnapshot& snapshot, PlayerIntent intent)
+{
+    const char* name = labels::ForIntent(intent);
+    const std::optional<int> remaining =
+        snapshot.HasStarted() ? GetRemainingPieces(snapshot.GetCurrentPlayer(), intent) : std::nullopt;
+    return remaining ? std::format("{} ({})###{}", name, *remaining, name) : std::string(name);
+}
+
 } // namespace
 
 std::optional<PlayerIntent> ActionsPanel::Draw(const Rect& area, const IGameConnection& connection,
@@ -51,8 +76,8 @@ std::optional<PlayerIntent> ActionsPanel::Draw(const Rect& area, const IGameConn
                 ImGui::SameLine();
             }
             const PlayerIntent intent = group.intents[i];
-            if (DrawIntentButton(intent, connection.IsIntentAvailable(intent), pendingPlacement == intent,
-                                 buttonWidth))
+            if (DrawIntentButton(GetButtonLabel(connection.GetSnapshot(), intent).c_str(),
+                                 connection.IsIntentAvailable(intent), pendingPlacement == intent, buttonWidth))
             {
                 clickedIntent = intent;
             }
@@ -68,7 +93,7 @@ std::optional<PlayerIntent> ActionsPanel::Draw(const Rect& area, const IGameConn
     return clickedIntent;
 }
 
-bool ActionsPanel::DrawIntentButton(PlayerIntent intent, bool isAvailable, bool isActive, float width)
+bool ActionsPanel::DrawIntentButton(const char* label, bool isAvailable, bool isActive, float width)
 {
     if (isActive)
     {
@@ -76,7 +101,7 @@ bool ActionsPanel::DrawIntentButton(PlayerIntent intent, bool isAvailable, bool 
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ToImVec4(kActiveButton.Scaled(1.1f)));
     }
     ImGui::BeginDisabled(!isAvailable);
-    const bool isClicked = ImGui::Button(labels::ForIntent(intent), ImVec2(width, ImGui::GetFrameHeight() * 1.25f));
+    const bool isClicked = ImGui::Button(label, ImVec2(width, ImGui::GetFrameHeight() * 1.25f));
     ImGui::EndDisabled();
     if (isActive)
     {

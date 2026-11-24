@@ -54,7 +54,6 @@ class BoardGeometry
     std::vector<HexElementIds> m_tileSides;
     std::vector<Vec2> m_vertexPositions;
     std::vector<Segment> m_edgeSegments;
-    std::vector<HexCoord> m_seaHexes;
     Rect m_bounds;
 };
 
