@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <random>
 
-namespace catan
+namespace CatanGame
 {
 
 class Dice : public IDice

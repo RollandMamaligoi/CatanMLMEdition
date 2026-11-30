@@ -6,7 +6,7 @@
 
 int main()
 {
-    catan::DiceRoll roll{3, 4};
+    CatanGame::DiceRoll roll{3, 4};
     std::cout << "CatanUI placeholder. Example roll total: " << roll.Total() << '\n';
     return 0;
 }
