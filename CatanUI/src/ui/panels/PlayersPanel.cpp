@@ -53,12 +53,13 @@ void PlayersPanel::Draw(const Rect& area, const GameSnapshot& snapshot, const Ui
     {
         const int playerIndex = static_cast<int>(i);
         DrawPlayerCard(playerIndex, snapshot.players[i], playerIndex == snapshot.currentPlayerIndex,
-                       snapshot.longestRoadHolderIndex == playerIndex, fonts);
+                       snapshot.longestRoadHolderIndex == playerIndex,
+                       snapshot.largestArmyHolderIndex == playerIndex, fonts);
     }
 }
 
 void PlayersPanel::DrawPlayerCard(int playerIndex, const PlayerSnapshot& player, bool isCurrentPlayer,
-                                  bool hasLongestRoad, const UiFonts& fonts)
+                                  bool hasLongestRoad, bool hasLargestArmy, const UiFonts& fonts)
 {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float stripWidth = ImGui::GetFontSize() * 0.4f;
@@ -92,6 +93,11 @@ void PlayersPanel::DrawPlayerCard(int playerIndex, const PlayerSnapshot& player,
         ImGui::TextColored(ToImVec4(playerColor), "(current turn)");
     }
     ImGui::TextDisabled("%s", labels::ForPlayerColor(player.color));
+    if (hasLargestArmy)
+    {
+        ImGui::SameLine();
+        ImGui::TextColored(ToImVec4(palette::kCrownGold), "Largest army");
+    }
     ImGui::Text("Points: %d   Cards: %d", player.victoryPoints, player.GetTotalResources());
     ImGui::Text("Knights: %d   Longest road: %d", player.knights, player.longestRoadLength);
     ImGui::Unindent(stripWidth);

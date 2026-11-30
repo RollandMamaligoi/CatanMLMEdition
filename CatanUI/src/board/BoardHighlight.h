@@ -18,10 +18,11 @@ struct BoardHighlight
     std::optional<std::vector<int>> validTargets;
     Color playerColor;
     std::optional<BoardElementRef> hovered;
+    std::optional<int> chosenEdge;
 
     bool IsAllowedTarget(const BoardElementRef& element) const
     {
-        if (!pendingPlacement || element.kind != targetKind)
+        if (!pendingPlacement || element.kind != targetKind || (chosenEdge && element.id == *chosenEdge))
         {
             return false;
         }

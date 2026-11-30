@@ -17,7 +17,7 @@ namespace
 constexpr float kCardAspectRatio = 0.7f;
 constexpr int kDevelopmentCardSlots = 1;
 constexpr int kCardSlotCount = kResourceCount + kDevelopmentCardSlots;
-constexpr Color kPlaceholderCard{60, 66, 80};
+constexpr Color kDevelopmentCard{92, 70, 140};
 
 std::string GetHandTitle(const GameSnapshot& snapshot, bool isHidden)
 {
@@ -62,7 +62,15 @@ void HandPanel::Draw(const Rect& area, const GameSnapshot& snapshot, bool isHidd
         }
         cursor.x += cardSize.x + gap;
     }
-    DrawCard(cursor, cardSize, kPlaceholderCard, "Development", "-", fonts);
+    if (showsCards)
+    {
+        const std::string count = std::to_string(snapshot.GetCurrentPlayer().GetTotalDevelopmentCards());
+        DrawCard(cursor, cardSize, kDevelopmentCard, "Development", count.c_str(), fonts);
+    }
+    else
+    {
+        DrawCard(cursor, cardSize, palette::kCardBack, "", "?", fonts);
+    }
 
     ImGui::Dummy(ToImVec2(available));
 }

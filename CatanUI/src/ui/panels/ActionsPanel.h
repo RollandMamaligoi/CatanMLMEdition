@@ -9,11 +9,18 @@
 namespace catan::ui
 {
 
+struct ActionsPanelResult
+{
+    std::optional<PlayerIntent> clickedIntent;
+    bool useOneRoad = false;
+};
+
 class ActionsPanel
 {
   public:
-    std::optional<PlayerIntent> Draw(const Rect& area, const IGameConnection& connection,
-                                     std::optional<PlayerIntent> pendingPlacement, const UiFonts& fonts) const;
+    ActionsPanelResult Draw(const Rect& area, const IGameConnection& connection,
+                            std::optional<PlayerIntent> pendingPlacement, bool canUseOneRoad,
+                            const UiFonts& fonts) const;
 
   private:
     static bool DrawIntentButton(const char* label, bool isAvailable, bool isActive, float width);

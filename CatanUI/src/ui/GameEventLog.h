@@ -36,7 +36,8 @@ class GameEventLog final : public IGameListener
     void OnGameStarted() override;
     void OnGameChanged() override;
     void OnTurnChanged(int currentPlayerIndex) override;
-    void OnIntentRejected(PlayerIntent intent, RejectionReason reason) override;
+    void OnGameEvent(std::optional<int> playerIndex, const std::string& text) override;
+    void OnActionRejected(const std::string& action, const std::string& reason) override;
 
   private:
     const IGameConnection& m_connection;

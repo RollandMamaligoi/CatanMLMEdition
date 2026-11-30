@@ -1,5 +1,7 @@
 #include "ui/Labels.h"
 
+#include <format>
+
 namespace catan::ui::labels
 {
 
@@ -61,12 +63,38 @@ const char* ForTurnStep(TurnStep step)
 {
     switch (step)
     {
+    case TurnStep::Setup:
+        return "Place a settlement and a road";
     case TurnStep::RollDice:
         return "Roll the dice";
+    case TurnStep::DiscardCards:
+        return "Players with too many cards discard half";
     case TurnStep::MoveRobber:
         return "Move the robber";
+    case TurnStep::Steal:
+        return "Steal a card";
     case TurnStep::Build:
-        return "Build or end the turn";
+        return "Build, trade or end the turn";
+    case TurnStep::Finished:
+        return "Game over";
+    }
+    return "?";
+}
+
+const char* ForDevelopmentCard(DevelopmentCard card)
+{
+    switch (card)
+    {
+    case DevelopmentCard::Knight:
+        return "Knight";
+    case DevelopmentCard::VictoryPoint:
+        return "Victory point";
+    case DevelopmentCard::RoadBuilding:
+        return "Road building";
+    case DevelopmentCard::YearOfPlenty:
+        return "Year of plenty";
+    case DevelopmentCard::Monopoly:
+        return "Monopoly";
     }
     return "?";
 }
@@ -84,7 +112,15 @@ const char* ForIntent(PlayerIntent intent)
     case PlayerIntent::BuildCity:
         return "City";
     case PlayerIntent::BuyDevelopmentCard:
-        return "Development";
+        return "Buy card";
+    case PlayerIntent::PlayKnight:
+        return "Knight";
+    case PlayerIntent::PlayRoadBuilding:
+        return "Road building";
+    case PlayerIntent::PlayYearOfPlenty:
+        return "Year of plenty";
+    case PlayerIntent::PlayMonopoly:
+        return "Monopoly";
     case PlayerIntent::Trade:
         return "Trade";
     case PlayerIntent::MoveRobber:
@@ -112,22 +148,6 @@ const char* ForBuilding(BuildingKind building)
     return "?";
 }
 
-const char* ForRejection(RejectionReason reason)
-{
-    switch (reason)
-    {
-    case RejectionReason::LogicNotConnected:
-        return "game logic is not connected yet.";
-    case RejectionReason::NotAllowedNow:
-        return "not allowed right now.";
-    case RejectionReason::InvalidTarget:
-        return "that spot is not valid.";
-    case RejectionReason::NotEnoughResources:
-        return "not enough resources.";
-    }
-    return "?";
-}
-
 const char* PlacementHint(PlayerIntent intent)
 {
     switch (intent)
@@ -140,9 +160,25 @@ const char* PlacementHint(PlayerIntent intent)
         return "Pick one of your settlements to upgrade.";
     case PlayerIntent::MoveRobber:
         return "Pick the hex to move the robber to.";
+    case PlayerIntent::PlayRoadBuilding:
+        return "Pick up to two edges for free roads.";
     default:
         return "";
     }
+}
+
+std::string ForResourceCounts(const ResourceCounts& counts)
+{
+    std::string text;
+    for (int index = 0; index < kResourceCount; ++index)
+    {
+        const int count = counts[static_cast<std::size_t>(index)];
+        if (count > 0)
+        {
+            text += std::format("{}{} {}", text.empty() ? "" : ", ", count, ForResource(static_cast<Resource>(index)));
+        }
+    }
+    return text.empty() ? "nothing" : text;
 }
 
 } // namespace catan::ui::labels

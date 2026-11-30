@@ -1,7 +1,7 @@
 #include "app/Application.h"
 
 #include "app/UiTheme.h"
-#include "game/OfflineGameConnection.h"
+#include "game/LogicGameConnection.h"
 #include "ui/ImGuiHelpers.h"
 #include "ui/Palette.h"
 #include "ui/ScreenLayout.h"
@@ -104,7 +104,7 @@ bool Application::Initialize()
     ImGui_ImplSDLRenderer3_Init(m_renderer);
     m_isImGuiReady = true;
 
-    m_gameScreen = std::make_unique<GameScreen>(std::make_unique<OfflineGameConnection>(), fonts);
+    m_gameScreen = std::make_unique<GameScreen>(std::make_unique<LogicGameConnection>(), fonts);
     return true;
 }
 

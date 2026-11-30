@@ -299,6 +299,10 @@ void BoardRenderer::DrawValidTargets(const BoardHighlight& highlight)
 
 void BoardRenderer::DrawPlacementPreview(const BoardHighlight& highlight)
 {
+    if (highlight.chosenEdge)
+    {
+        DrawRoad(*highlight.chosenEdge, highlight.playerColor);
+    }
     if (!highlight.hovered || !highlight.IsAllowedTarget(*highlight.hovered))
     {
         return;
@@ -307,6 +311,7 @@ void BoardRenderer::DrawPlacementPreview(const BoardHighlight& highlight)
     switch (*highlight.pendingPlacement)
     {
     case PlayerIntent::BuildRoad:
+    case PlayerIntent::PlayRoadBuilding:
         DrawRoad(id, highlight.playerColor);
         break;
     case PlayerIntent::BuildSettlement:

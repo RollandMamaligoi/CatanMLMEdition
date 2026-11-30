@@ -15,7 +15,7 @@ ScreenLayout ComputeScreenLayout(Vec2 windowSize, float uiScale)
 
     const float contentTop = gap + topBarHeight + gap;
     const float contentHeight = std::max(0.0f, windowSize.y - contentTop - gap);
-    const float actionsHeight = std::min(contentHeight * 0.6f, 400.0f * uiScale);
+    const float actionsHeight = std::min(contentHeight * 0.64f, 470.0f * uiScale);
     const float centerLeft = gap + playersWidth + gap;
     const float rightLeft = windowSize.x - gap - rightWidth;
     const float centerWidth = std::max(0.0f, rightLeft - gap - centerLeft);

@@ -60,7 +60,7 @@ void DrawColorChip(Color color, float size)
 void PrepareCenteredModal()
 {
     const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 }
 
 } // namespace catan::ui

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "api/IDice.h"
+#include "api/structs/DiceRoll.h"
 
 #include <array>
 #include <numeric>
@@ -30,6 +30,22 @@ enum class Resource
     Ore
 };
 inline constexpr int kResourceCount = 5;
+using ResourceCounts = std::array<int, kResourceCount>;
+
+inline int TotalOf(const ResourceCounts& counts)
+{
+    return std::accumulate(counts.begin(), counts.end(), 0);
+}
+
+enum class DevelopmentCard
+{
+    Knight,
+    VictoryPoint,
+    RoadBuilding,
+    YearOfPlenty,
+    Monopoly
+};
+inline constexpr int kDevelopmentCardTypeCount = 5;
 
 enum class HarborKind
 {
@@ -59,9 +75,13 @@ inline constexpr int kMaxPlayerCount = 4;
 
 enum class TurnStep
 {
+    Setup,
     RollDice,
+    DiscardCards,
     MoveRobber,
-    Build
+    Steal,
+    Build,
+    Finished
 };
 
 inline constexpr int kHexSideCount = 6;
@@ -79,6 +99,8 @@ struct TileSnapshot
     HexCoord coord;
     Terrain terrain = Terrain::Desert;
     int numberToken = 0;
+    std::array<int, kHexSideCount> cornerIds{};
+    std::array<int, kHexSideCount> sideIds{};
 };
 
 struct HarborSnapshot
@@ -106,7 +128,8 @@ struct PlayerSnapshot
     std::string name;
     PlayerColor color = PlayerColor::Red;
     int victoryPoints = 0;
-    std::array<int, kResourceCount> resources{};
+    ResourceCounts resources{};
+    std::array<int, kDevelopmentCardTypeCount> developmentCards{};
     int remainingRoads = 0;
     int remainingSettlements = 0;
     int remainingCities = 0;
@@ -115,8 +138,27 @@ struct PlayerSnapshot
 
     int GetTotalResources() const
     {
-        return std::accumulate(resources.begin(), resources.end(), 0);
+        return TotalOf(resources);
     }
+
+    int GetTotalDevelopmentCards() const
+    {
+        return std::accumulate(developmentCards.begin(), developmentCards.end(), 0);
+    }
+};
+
+struct DiscardRequest
+{
+    int playerIndex = 0;
+    int cardCount = 0;
+};
+
+struct TradeSnapshot
+{
+    int proposerIndex = 0;
+    ResourceCounts given{};
+    ResourceCounts asked{};
+    std::vector<int> answeringPlayers;
 };
 
 struct GameSnapshot
@@ -129,8 +171,13 @@ struct GameSnapshot
     std::vector<PlayerSnapshot> players;
     int currentPlayerIndex = 0;
     std::optional<int> longestRoadHolderIndex;
+    std::optional<int> largestArmyHolderIndex;
+    std::optional<int> winnerIndex;
     std::optional<TurnStep> turnStep;
-    std::optional<DiceRoll> lastRoll;
+    std::optional<CatanGame::DiceRoll> lastRoll;
+    std::vector<DiscardRequest> discardRequests;
+    std::vector<int> stealCandidates;
+    std::optional<TradeSnapshot> pendingTrade;
 
     bool HasStarted() const
     {

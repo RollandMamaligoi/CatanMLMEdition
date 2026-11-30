@@ -23,16 +23,22 @@ struct IntentGroup
     std::vector<PlayerIntent> intents;
 };
 
-const std::array<IntentGroup, 3> kIntentGroups{{
+const std::array<IntentGroup, 4> kIntentGroups{{
     {"Turn", {PlayerIntent::RollDice, PlayerIntent::EndTurn}},
     {"Build",
      {PlayerIntent::BuildRoad, PlayerIntent::BuildSettlement, PlayerIntent::BuildCity,
       PlayerIntent::BuyDevelopmentCard}},
+    {"Development cards",
+     {PlayerIntent::PlayKnight, PlayerIntent::PlayRoadBuilding, PlayerIntent::PlayYearOfPlenty,
+      PlayerIntent::PlayMonopoly}},
     {"Trade and robber", {PlayerIntent::Trade, PlayerIntent::MoveRobber}},
 }};
 
-std::optional<int> GetRemainingPieces(const PlayerSnapshot& player, PlayerIntent intent)
+std::optional<int> GetCountShownOnButton(const PlayerSnapshot& player, PlayerIntent intent)
 {
+    const auto cardsOf = [&](DevelopmentCard card) {
+        return player.developmentCards[static_cast<std::size_t>(card)];
+    };
     switch (intent)
     {
     case PlayerIntent::BuildRoad:
@@ -41,6 +47,14 @@ std::optional<int> GetRemainingPieces(const PlayerSnapshot& player, PlayerIntent
         return player.remainingSettlements;
     case PlayerIntent::BuildCity:
         return player.remainingCities;
+    case PlayerIntent::PlayKnight:
+        return cardsOf(DevelopmentCard::Knight);
+    case PlayerIntent::PlayRoadBuilding:
+        return cardsOf(DevelopmentCard::RoadBuilding);
+    case PlayerIntent::PlayYearOfPlenty:
+        return cardsOf(DevelopmentCard::YearOfPlenty);
+    case PlayerIntent::PlayMonopoly:
+        return cardsOf(DevelopmentCard::Monopoly);
     default:
         return std::nullopt;
     }
@@ -49,21 +63,21 @@ std::optional<int> GetRemainingPieces(const PlayerSnapshot& player, PlayerIntent
 std::string GetButtonLabel(const GameSnapshot& snapshot, PlayerIntent intent)
 {
     const char* name = labels::ForIntent(intent);
-    const std::optional<int> remaining =
-        snapshot.HasStarted() ? GetRemainingPieces(snapshot.GetCurrentPlayer(), intent) : std::nullopt;
-    return remaining ? std::format("{} ({})###{}", name, *remaining, name) : std::string(name);
+    const std::optional<int> count =
+        snapshot.HasStarted() ? GetCountShownOnButton(snapshot.GetCurrentPlayer(), intent) : std::nullopt;
+    return count ? std::format("{} ({})###{}", name, *count, name) : std::string(name);
 }
 
 } // namespace
 
-std::optional<PlayerIntent> ActionsPanel::Draw(const Rect& area, const IGameConnection& connection,
-                                               std::optional<PlayerIntent> pendingPlacement,
-                                               const UiFonts& fonts) const
+ActionsPanelResult ActionsPanel::Draw(const Rect& area, const IGameConnection& connection,
+                                      std::optional<PlayerIntent> pendingPlacement, bool canUseOneRoad,
+                                      const UiFonts& fonts) const
 {
     const ScopedPanel panel("##Actions", area);
     DrawPanelTitle(fonts.bold, "Actions");
 
-    std::optional<PlayerIntent> clickedIntent;
+    ActionsPanelResult result;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     for (const IntentGroup& group : kIntentGroups)
     {
@@ -79,7 +93,7 @@ std::optional<PlayerIntent> ActionsPanel::Draw(const Rect& area, const IGameConn
             if (DrawIntentButton(GetButtonLabel(connection.GetSnapshot(), intent).c_str(),
                                  connection.IsIntentAvailable(intent), pendingPlacement == intent, buttonWidth))
             {
-                clickedIntent = intent;
+                result.clickedIntent = intent;
             }
         }
     }
@@ -88,9 +102,13 @@ std::optional<PlayerIntent> ActionsPanel::Draw(const Rect& area, const IGameConn
     {
         ImGui::Spacing();
         ImGui::TextWrapped("%s", labels::PlacementHint(*pendingPlacement));
+        if (canUseOneRoad)
+        {
+            result.useOneRoad = ImGui::Button("Use one road");
+        }
         ImGui::TextDisabled("Esc or right click: cancel");
     }
-    return clickedIntent;
+    return result;
 }
 
 bool ActionsPanel::DrawIntentButton(const char* label, bool isAvailable, bool isActive, float width)
@@ -101,7 +119,7 @@ bool ActionsPanel::DrawIntentButton(const char* label, bool isAvailable, bool is
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ToImVec4(kActiveButton.Scaled(1.1f)));
     }
     ImGui::BeginDisabled(!isAvailable);
-    const bool isClicked = ImGui::Button(label, ImVec2(width, ImGui::GetFrameHeight() * 1.25f));
+    const bool isClicked = ImGui::Button(label, ImVec2(width, ImGui::GetFrameHeight() * 1.2f));
     ImGui::EndDisabled();
     if (isActive)
     {

@@ -108,7 +108,7 @@ void TopBarPanel::DrawDice(const GameSnapshot& snapshot, const UiFonts& fonts)
         ImGui::TextDisabled("Dice not rolled yet.");
         return;
     }
-    const DiceRoll roll = *snapshot.lastRoll;
+    const CatanGame::DiceRoll roll = *snapshot.lastRoll;
     const float dieSize = ImGui::GetFrameHeight() * 1.5f;
     DrawDieFace(roll.first, dieSize);
     ImGui::SameLine();

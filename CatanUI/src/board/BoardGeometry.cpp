@@ -2,9 +2,7 @@
 
 #include <algorithm>
 #include <cfloat>
-#include <map>
 #include <numbers>
-#include <utility>
 
 namespace catan::ui
 {
@@ -14,18 +12,7 @@ namespace
 
 constexpr float kSqrt3 = std::numbers::sqrt3_v<float>;
 
-using LatticePoint = std::pair<int, int>;
-
-constexpr std::array<LatticePoint, kHexSideCount> kCornerLatticeOffsets{
-    {{0, -2}, {1, -1}, {1, 1}, {0, 2}, {-1, 1}, {-1, -1}}};
-
 constexpr float kHarborMargin = 0.85f;
-
-LatticePoint GetCornerLatticePoint(HexCoord coord, int corner)
-{
-    const auto [dx, dy] = kCornerLatticeOffsets[static_cast<std::size_t>(corner)];
-    return {2 * coord.q + coord.r + dx, 3 * coord.r + dy};
-}
 
 float CornerAngle(int corner)
 {
@@ -36,42 +23,32 @@ float CornerAngle(int corner)
 
 BoardGeometry::BoardGeometry(std::span<const TileSnapshot> tiles)
 {
-    std::map<LatticePoint, int> vertexAtPoint;
-    std::map<std::pair<int, int>, int> edgeBetween;
+    for (const TileSnapshot& tile : tiles)
+    {
+        m_vertexCount = std::max(m_vertexCount, 1 + *std::ranges::max_element(tile.cornerIds));
+        m_edgeCount = std::max(m_edgeCount, 1 + *std::ranges::max_element(tile.sideIds));
+    }
+    m_vertexPositions.resize(static_cast<std::size_t>(m_vertexCount));
+    m_edgeSegments.resize(static_cast<std::size_t>(m_edgeCount));
 
     for (const TileSnapshot& tile : tiles)
     {
         const Vec2 center = GetHexCenter(tile.coord);
         const HexCorners corners = GetHexCorners(center);
-        HexElementIds cornerIds{};
-        HexElementIds sideIds{};
-
         for (int corner = 0; corner < kHexSideCount; ++corner)
         {
-            const auto [it, isNew] = vertexAtPoint.try_emplace(GetCornerLatticePoint(tile.coord, corner),
-                                                               static_cast<int>(m_vertexPositions.size()));
-            if (isNew)
-            {
-                m_vertexPositions.push_back(corners[static_cast<std::size_t>(corner)]);
-            }
-            cornerIds[static_cast<std::size_t>(corner)] = it->second;
+            const auto index = static_cast<std::size_t>(corner);
+            m_vertexPositions.at(static_cast<std::size_t>(tile.cornerIds[index])) = corners[index];
         }
         for (int side = 0; side < kHexSideCount; ++side)
         {
-            const int from = cornerIds[static_cast<std::size_t>(side)];
-            const int to = cornerIds[static_cast<std::size_t>((side + 1) % kHexSideCount)];
-            const auto [it, isNew] =
-                edgeBetween.try_emplace(std::minmax(from, to), static_cast<int>(m_edgeSegments.size()));
-            if (isNew)
-            {
-                m_edgeSegments.push_back({GetVertexPosition(from), GetVertexPosition(to)});
-            }
-            sideIds[static_cast<std::size_t>(side)] = it->second;
+            const auto index = static_cast<std::size_t>(side);
+            const auto next = static_cast<std::size_t>((side + 1) % kHexSideCount);
+            m_edgeSegments.at(static_cast<std::size_t>(tile.sideIds[index])) = {corners[index], corners[next]};
         }
-
         m_tileCenters.push_back(center);
-        m_tileCorners.push_back(cornerIds);
-        m_tileSides.push_back(sideIds);
+        m_tileCorners.push_back(tile.cornerIds);
+        m_tileSides.push_back(tile.sideIds);
     }
 
     if (m_vertexPositions.empty())
@@ -119,12 +96,12 @@ int BoardGeometry::GetTileCount() const
 
 int BoardGeometry::GetVertexCount() const
 {
-    return static_cast<int>(m_vertexPositions.size());
+    return m_vertexCount;
 }
 
 int BoardGeometry::GetEdgeCount() const
 {
-    return static_cast<int>(m_edgeSegments.size());
+    return m_edgeCount;
 }
 
 Vec2 BoardGeometry::GetTileCenter(int tileIndex) const

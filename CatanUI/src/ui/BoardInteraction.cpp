@@ -8,6 +8,7 @@ std::optional<BoardElementKind> BoardInteraction::GetTargetKind(PlayerIntent int
     switch (intent)
     {
     case PlayerIntent::BuildRoad:
+    case PlayerIntent::PlayRoadBuilding:
         return BoardElementKind::Edge;
     case PlayerIntent::BuildSettlement:
     case PlayerIntent::BuildCity:
@@ -45,6 +46,7 @@ void BoardInteraction::CancelPlacement()
 {
     m_pendingPlacement.reset();
     m_validTargets.reset();
+    m_firstRoadBuildingEdge.reset();
 }
 
 std::optional<PlayerIntent> BoardInteraction::GetPendingPlacement() const
@@ -54,7 +56,7 @@ std::optional<PlayerIntent> BoardInteraction::GetPendingPlacement() const
 
 void BoardInteraction::RefreshValidTargets(const IGameConnection& connection)
 {
-    if (!m_pendingPlacement)
+    if (!m_pendingPlacement || m_firstRoadBuildingEdge)
     {
         return;
     }
@@ -89,9 +91,36 @@ bool BoardInteraction::ConfirmHoveredTarget(IGameConnection& connection)
     {
         return false;
     }
-    connection.SendIntent(*m_pendingPlacement, m_hovered->id);
+    if (*m_pendingPlacement != PlayerIntent::PlayRoadBuilding)
+    {
+        connection.SendIntent(*m_pendingPlacement, m_hovered->id);
+    }
+    else if (!m_firstRoadBuildingEdge)
+    {
+        m_firstRoadBuildingEdge = m_hovered->id;
+        m_validTargets.reset();
+        return true;
+    }
+    else
+    {
+        connection.PlayRoadBuilding(*m_firstRoadBuildingEdge, m_hovered->id);
+    }
     CancelPlacement();
     return true;
+}
+
+std::optional<int> BoardInteraction::GetFirstRoadBuildingEdge() const
+{
+    return m_firstRoadBuildingEdge;
+}
+
+void BoardInteraction::FinishRoadBuildingWithOneRoad(IGameConnection& connection)
+{
+    if (m_firstRoadBuildingEdge)
+    {
+        connection.PlayRoadBuilding(*m_firstRoadBuildingEdge, std::nullopt);
+    }
+    CancelPlacement();
 }
 
 BoardHighlight BoardInteraction::CreateHighlight(Color playerColor) const
@@ -103,6 +132,7 @@ BoardHighlight BoardInteraction::CreateHighlight(Color playerColor) const
     highlight.validTargets = m_validTargets;
     highlight.playerColor = playerColor;
     highlight.hovered = m_hovered;
+    highlight.chosenEdge = m_firstRoadBuildingEdge;
     return highlight;
 }
 

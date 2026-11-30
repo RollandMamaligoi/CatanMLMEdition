@@ -26,6 +26,8 @@ class BoardInteraction
     std::optional<BoardElementRef> GetHoveredElement() const;
 
     bool ConfirmHoveredTarget(IGameConnection& connection);
+    std::optional<int> GetFirstRoadBuildingEdge() const;
+    void FinishRoadBuildingWithOneRoad(IGameConnection& connection);
 
     BoardHighlight CreateHighlight(Color playerColor) const;
 
@@ -33,6 +35,7 @@ class BoardInteraction
     std::optional<PlayerIntent> m_pendingPlacement;
     std::optional<std::vector<int>> m_validTargets;
     std::optional<BoardElementRef> m_hovered;
+    std::optional<int> m_firstRoadBuildingEdge;
 };
 
 } // namespace catan::ui

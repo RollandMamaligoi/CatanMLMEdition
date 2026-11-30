@@ -14,8 +14,6 @@ namespace catan::ui
 namespace
 {
 
-constexpr const char* kPopupTitle = "New game";
-
 std::string GetDefaultPlayerName(int index)
 {
     return std::format("Player {}", index + 1);
@@ -32,30 +30,10 @@ NewGameDialog::NewGameDialog()
     }
 }
 
-void NewGameDialog::Open(bool canCancel)
+DialogAnswer NewGameDialog::Draw(const UiFonts& fonts, bool canCancel)
 {
-    m_shouldOpen = true;
-    m_canCancel = canCancel;
-}
-
-std::optional<std::vector<std::string>> NewGameDialog::Draw(const UiFonts& fonts)
-{
-    if (m_shouldOpen)
-    {
-        ImGui::OpenPopup(kPopupTitle);
-        m_shouldOpen = false;
-    }
-
-    PrepareCenteredModal();
-    if (!ImGui::BeginPopupModal(kPopupTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
-    {
-        return std::nullopt;
-    }
-
-    {
-        const ScopedFont titleFont(fonts.bold, 1.2f);
-        ImGui::TextUnformatted("All players share this computer.");
-    }
+    DrawPanelTitle(fonts.bold, "New game");
+    ImGui::TextUnformatted("All players share this computer.");
     ImGui::Spacing();
 
     ImGui::TextUnformatted("Number of players:");
@@ -76,25 +54,23 @@ std::optional<std::vector<std::string>> NewGameDialog::Draw(const UiFonts& fonts
     }
 
     ImGui::Separator();
-    std::optional<std::vector<std::string>> playerNames;
+    DialogAnswer answer = DialogAnswer::None;
     if (ImGui::Button("Start game"))
     {
-        playerNames = CollectPlayerNames();
-        ImGui::CloseCurrentPopup();
+        answer = DialogAnswer::Confirmed;
     }
-    if (m_canCancel)
+    if (canCancel)
     {
         ImGui::SameLine();
         if (ImGui::Button("Cancel"))
         {
-            ImGui::CloseCurrentPopup();
+            answer = DialogAnswer::Cancelled;
         }
     }
-    ImGui::EndPopup();
-    return playerNames;
+    return answer;
 }
 
-std::vector<std::string> NewGameDialog::CollectPlayerNames() const
+std::vector<std::string> NewGameDialog::GetPlayerNames() const
 {
     std::vector<std::string> names;
     for (int i = 0; i < m_playerCount; ++i)

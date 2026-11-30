@@ -24,6 +24,7 @@ std::span<const LogEntry> GameEventLog::GetEntries() const
 
 void GameEventLog::OnGameStarted()
 {
+    m_entries.clear();
     const std::size_t playerCount = m_connection.GetSnapshot().players.size();
     m_entries.push_back({LogEntryKind::Event, std::nullopt, std::format("New game with {} players.", playerCount)});
 }
@@ -39,10 +40,14 @@ void GameEventLog::OnTurnChanged(int currentPlayerIndex)
     m_entries.push_back({LogEntryKind::Event, currentPlayerIndex, std::format("{}'s turn.", name)});
 }
 
-void GameEventLog::OnIntentRejected(PlayerIntent intent, RejectionReason reason)
+void GameEventLog::OnGameEvent(std::optional<int> playerIndex, const std::string& text)
 {
-    m_entries.push_back({LogEntryKind::Warning, std::nullopt,
-                         std::format("{}: {}", labels::ForIntent(intent), labels::ForRejection(reason))});
+    m_entries.push_back({LogEntryKind::Event, playerIndex, text});
+}
+
+void GameEventLog::OnActionRejected(const std::string& action, const std::string& reason)
+{
+    m_entries.push_back({LogEntryKind::Warning, std::nullopt, std::format("{}: {}", action, reason)});
 }
 
 } // namespace catan::ui

@@ -14,7 +14,7 @@ class PlayersPanel
 
   private:
     static void DrawPlayerCard(int playerIndex, const PlayerSnapshot& player, bool isCurrentPlayer,
-                               bool hasLongestRoad, const UiFonts& fonts);
+                               bool hasLongestRoad, bool hasLargestArmy, const UiFonts& fonts);
 };
 
 } // namespace catan::ui

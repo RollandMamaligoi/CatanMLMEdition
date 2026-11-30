@@ -45,7 +45,6 @@ class BoardGeometry
     Vec2 GetVertexPosition(int vertexId) const;
     const Segment& GetEdgeSegment(int edgeId) const;
 
-    const std::vector<HexCoord>& GetSeaHexes() const;
     const Rect& GetBounds() const;
 
   private:
@@ -54,6 +53,8 @@ class BoardGeometry
     std::vector<HexElementIds> m_tileSides;
     std::vector<Vec2> m_vertexPositions;
     std::vector<Segment> m_edgeSegments;
+    int m_vertexCount = 0;
+    int m_edgeCount = 0;
     Rect m_bounds;
 };
 

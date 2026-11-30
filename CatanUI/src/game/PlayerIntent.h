@@ -10,17 +10,13 @@ enum class PlayerIntent
     BuildSettlement,
     BuildCity,
     BuyDevelopmentCard,
+    PlayKnight,
+    PlayRoadBuilding,
+    PlayYearOfPlenty,
+    PlayMonopoly,
     Trade,
     MoveRobber,
     EndTurn
-};
-
-enum class RejectionReason
-{
-    LogicNotConnected,
-    NotAllowedNow,
-    InvalidTarget,
-    NotEnoughResources
 };
 
 } // namespace catan::ui
