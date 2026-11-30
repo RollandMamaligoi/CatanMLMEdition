@@ -1,6 +1,7 @@
 #pragma once
 #include "api/IDice.h"
 #include "api/IGame.h"
+#include "api/enums/DevCardType.h"
 
 #include <cstdint>
 #include <memory>
@@ -11,7 +12,9 @@ namespace CatanGame {
     class GameFactory {
     public:
         // Throws std::invalid_argument unless there are 3 or 4 names. Without `dice`, real dice seeded from `seed`.
-        static std::unique_ptr<IGame> Create(std::vector<std::string> playerNames, std::uint32_t seed,
-                                             std::unique_ptr<IDice> dice = nullptr);
+        // Without `devCardsInDrawOrder`, the development cards are shuffled from `seed`.
+        static std::unique_ptr<IGame> CreateGame(std::vector<std::string> playerNames, std::uint32_t seed,
+                                                 std::unique_ptr<IDice> dice = nullptr,
+                                                 std::vector<DevCardType> devCardsInDrawOrder = {});
     };
 }

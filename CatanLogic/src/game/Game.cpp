@@ -15,8 +15,11 @@
 #include "economy/TradeRules.h"
 
 namespace CatanGame {
-    Game::Game(std::vector<std::string> playerNames, std::unique_ptr<IDice> dice, std::uint32_t seed)
-        : m_playerNames(std::move(playerNames)), m_board(seed), m_devCardDeck(seed), m_dice(std::move(dice)), m_random(seed+1) {
+    Game::Game(std::vector<std::string> playerNames, std::unique_ptr<IDice> dice, std::uint32_t seed,
+               std::vector<DevCardType> devCardsInDrawOrder)
+        : m_playerNames(std::move(playerNames)), m_board(seed),
+          m_devCardDeck(devCardsInDrawOrder.empty() ? DevCardDeck(seed) : DevCardDeck(std::move(devCardsInDrawOrder))),
+          m_dice(std::move(dice)), m_random(seed+1) {
         if (m_playerNames.size() < 3 || m_playerNames.size() > 4)
             throw std::invalid_argument("Game: needs 3 or 4 players");
         if (!m_dice)
@@ -561,6 +564,97 @@ namespace CatanGame {
 
     std::vector<PlayerId> Game::GetPlayersWhoCanAnswerTrade() const {
         return m_remainingTradingPlayers;
+    }
+
+    bool Game::IsActionAvailable(PlayerId player, GameAction action) const {
+        if (ValidatePlayerTurn(player) != ActionResult::OK) return false;
+        const Player& actor = GetPlayerById(player);
+        const bool main = m_phase == GamePhase::MAIN;
+        switch (action) {
+            case GameAction::ROLL_DICE:
+                return m_phase == GamePhase::ROLL_DICE;
+            case GameAction::END_TURN:
+            case GameAction::TRADE:
+                return main;
+            case GameAction::MOVE_ROBBER:
+                return m_phase == GamePhase::MOVE_ROBBER;
+            case GameAction::BUY_DEV_CARD:
+                return main && m_devCardDeck.Remaining() > 0 && actor.CanAfford(Costs::DEVELOPMENT_CARD);
+            case GameAction::BUILD_ROAD:
+                return (m_phase == GamePhase::SETUP || (main && actor.RoadsLeft() > 0 && actor.CanAfford(Costs::ROAD)))
+                       && !GetValidRoadEdges(player).empty();
+            case GameAction::BUILD_SETTLEMENT:
+                return (m_phase == GamePhase::SETUP ||
+                        (main && actor.SettlementsLeft() > 0 && actor.CanAfford(Costs::SETTLEMENT)))
+                       && !GetValidSettlementVertices(player).empty();
+            case GameAction::BUILD_CITY:
+                return main && actor.CitiesLeft() > 0 && actor.CanAfford(Costs::CITY)
+                       && !GetValidCityVertices(player).empty();
+            case GameAction::PLAY_KNIGHT:
+                return ValidateDevCardPlay(player, DevCardType::KNIGHT, true) == ActionResult::OK;
+            case GameAction::PLAY_ROAD_BUILDING:
+                return ValidateDevCardPlay(player, DevCardType::ROAD_BUILDING, false) == ActionResult::OK
+                       && actor.RoadsLeft() > 0 && !m_board.GetLegalRoadEdges(player).empty();
+            case GameAction::PLAY_YEAR_OF_PLENTY:
+                return ValidateDevCardPlay(player, DevCardType::YEAR_OF_PLENTY, false) == ActionResult::OK;
+            case GameAction::PLAY_MONOPOLY:
+                return ValidateDevCardPlay(player, DevCardType::MONOPOLY, false) == ActionResult::OK;
+        }
+        return false;
+    }
+
+    std::vector<EdgeId> Game::GetValidRoadEdges(PlayerId player) const {
+        if (ValidatePlayerTurn(player) != ActionResult::OK) return {};
+        if (m_phase == GamePhase::MAIN) return m_board.GetLegalRoadEdges(player);
+        if (m_phase != GamePhase::SETUP || !m_lastSettlementVertex) return {};
+
+        std::vector<EdgeId> edges;
+        for (EdgeId edge : m_board.GetEdgesOfVertex(*m_lastSettlementVertex))
+            if (m_board.CanPlaceRoad(player, edge) == ActionResult::OK)
+                edges.push_back(edge);
+        return edges;
+    }
+
+    std::vector<VertexId> Game::GetValidSettlementVertices(PlayerId player) const {
+        if (ValidatePlayerTurn(player) != ActionResult::OK) return {};
+        if (m_phase == GamePhase::MAIN) return m_board.GetLegalSettlementVertices(player, true);
+        if (m_phase == GamePhase::SETUP && !m_lastSettlementVertex)
+            return m_board.GetLegalSettlementVertices(player, false);
+        return {};
+    }
+
+    std::vector<VertexId> Game::GetValidCityVertices(PlayerId player) const {
+        if (ValidatePlayerTurn(player) != ActionResult::OK || m_phase != GamePhase::MAIN) return {};
+        std::vector<VertexId> vertices;
+        for (int index = 0; index < IBoard::VERTEX_COUNT; ++index)
+            if (m_board.CanUpgradeToCity(player, VertexId{index}) == ActionResult::OK)
+                vertices.push_back(VertexId{index});
+        return vertices;
+    }
+
+    std::vector<HexId> Game::GetValidRobberHexes(PlayerId player) const {
+        if (ValidatePlayerTurn(player) != ActionResult::OK || m_phase != GamePhase::MOVE_ROBBER) return {};
+        std::vector<HexId> hexes;
+        for (int index = 0; index < IBoard::HEX_COUNT; ++index)
+            if (HexId{index} != m_board.GetRobberHex())
+                hexes.push_back(HexId{index});
+        return hexes;
+    }
+
+    std::vector<Harbor> Game::GetHarbors() const {
+        // A harbor is a coastal side whose two corners have the same port.
+        std::vector<Harbor> harbors;
+        for (int index = 0; index < IBoard::HEX_COUNT; ++index) {
+            const HexId hex{index};
+            for (int side = 0; side < IBoard::SIDES_PER_HEX; ++side) {
+                if (m_board.GetNeighborHex(hex, side)) continue;
+                const auto [first, second] = m_board.GetEndpoints(m_board.GetEdgesOfHex(hex)[side]);
+                const std::optional<PortType> port = m_board.GetPortAtVertex(first);
+                if (port && port == m_board.GetPortAtVertex(second))
+                    harbors.push_back(Harbor{hex, side, *port});
+            }
+        }
+        return harbors;
     }
 
 #pragma endregion

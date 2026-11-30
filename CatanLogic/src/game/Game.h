@@ -21,7 +21,8 @@ namespace CatanGame {
     class Game : public IGame{
     public:
         // Throws std::invalid_argument for anything other than 3-4 players or a null dice.
-        Game(std::vector<std::string> playerNames, std::unique_ptr<IDice> dice, std::uint32_t seed);
+        Game(std::vector<std::string> playerNames, std::unique_ptr<IDice> dice, std::uint32_t seed,
+             std::vector<DevCardType> devCardsInDrawOrder = {});
 
         void AddObserver(IGameObserver *observer) override;
         void RemoveObserver(IGameObserver *observer) override;
@@ -70,6 +71,12 @@ namespace CatanGame {
         std::vector<PlayerId> GetStealCandidates(const HexId& hex) const override;
         std::optional<TradeOffer> GetPendingTrade() const override;
         std::vector<PlayerId> GetPlayersWhoCanAnswerTrade() const override;
+        bool IsActionAvailable(PlayerId player, GameAction action) const override;
+        std::vector<EdgeId> GetValidRoadEdges(PlayerId player) const override;
+        std::vector<VertexId> GetValidSettlementVertices(PlayerId player) const override;
+        std::vector<VertexId> GetValidCityVertices(PlayerId player) const override;
+        std::vector<HexId> GetValidRobberHexes(PlayerId player) const override;
+        std::vector<Harbor> GetHarbors() const override;
 #pragma endregion
     private:
         ObserverNotifier m_observers;

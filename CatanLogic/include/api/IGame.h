@@ -4,10 +4,12 @@
 #include "enums/ActionResult.h"
 #include "observers/IGameObserver.h"
 #include "structs/EdgeId.h"
+#include "structs/Harbor.h"
 #include "structs/HexId.h"
 #include "structs/TradeOffer.h"
 #include "structs/VertexId.h"
 #include "enums/DevCardType.h"
+#include "enums/GameAction.h"
 #include "enums/ResourceType.h"
 #include <optional>
 #include <string>
@@ -68,6 +70,14 @@ namespace CatanGame {
         virtual std::vector<PlayerId> GetStealCandidates(const HexId& hex) const = 0;
         virtual std::optional<TradeOffer> GetPendingTrade() const = 0;
         virtual std::vector<PlayerId> GetPlayersWhoCanAnswerTrade() const = 0;
+
+        virtual bool IsActionAvailable(PlayerId player, GameAction action) const = 0;
+        // Where `player` may build or move the robber right now; empty when it is not their move.
+        virtual std::vector<EdgeId> GetValidRoadEdges(PlayerId player) const = 0;
+        virtual std::vector<VertexId> GetValidSettlementVertices(PlayerId player) const = 0;
+        virtual std::vector<VertexId> GetValidCityVertices(PlayerId player) const = 0;
+        virtual std::vector<HexId> GetValidRobberHexes(PlayerId player) const = 0;
+        virtual std::vector<Harbor> GetHarbors() const = 0;
 #pragma endregion
     };
 }
