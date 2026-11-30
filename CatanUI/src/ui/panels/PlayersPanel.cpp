@@ -98,7 +98,11 @@ void PlayersPanel::DrawPlayerCard(int playerIndex, const PlayerSnapshot& player,
         ImGui::SameLine();
         ImGui::TextColored(ToImVec4(palette::kCrownGold), "Largest army");
     }
-    ImGui::Text("Points: %d   Cards: %d", player.victoryPoints, player.GetTotalResources());
+    const bool showsHiddenPoints = isCurrentPlayer && player.GetHiddenVictoryPoints() > 0;
+    const std::string points = showsHiddenPoints
+                                   ? std::format("{} ({})", player.victoryPoints, player.GetTotalVictoryPoints())
+                                   : std::to_string(player.victoryPoints);
+    ImGui::Text("Points: %s   Cards: %d", points.c_str(), player.GetTotalResources());
     ImGui::Text("Knights: %d   Longest road: %d", player.knights, player.longestRoadLength);
     ImGui::Unindent(stripWidth);
 

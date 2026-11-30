@@ -145,6 +145,16 @@ struct PlayerSnapshot
     {
         return std::accumulate(developmentCards.begin(), developmentCards.end(), 0);
     }
+
+    int GetHiddenVictoryPoints() const
+    {
+        return developmentCards[static_cast<std::size_t>(DevelopmentCard::VictoryPoint)];
+    }
+
+    int GetTotalVictoryPoints() const
+    {
+        return victoryPoints + GetHiddenVictoryPoints();
+    }
 };
 
 struct DiscardRequest

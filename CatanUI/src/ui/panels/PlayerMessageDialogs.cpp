@@ -42,7 +42,7 @@ bool WinnerDialog::Draw(const PlayerSnapshot& winner, const UiFonts& fonts) cons
 {
     DrawPlayerHeadline(winner, "{} wins!", fonts);
     ImGui::Spacing();
-    ImGui::Text("%s reached %d victory points.", winner.name.c_str(), winner.victoryPoints);
+    ImGui::Text("%s reached %d victory points.", winner.name.c_str(), winner.GetTotalVictoryPoints());
     ImGui::Spacing();
     return DrawWideButton("New game");
 }
