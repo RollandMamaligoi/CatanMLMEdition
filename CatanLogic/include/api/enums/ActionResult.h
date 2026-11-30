@@ -17,7 +17,14 @@ namespace CatanGame {
         NOT_CONNECTED,
         NO_SETTLEMENT_TO_UPGRADE,
         NO_PIECES_LEFT,
-        ROBBER_ALREADY_THERE
+        ROBBER_ALREADY_THERE,
+        ROAD_EXPECTED,
+        SETTLEMENT_EXPECTED,
+        CARD_NOT_PLAYABLE,
+        NO_DEV_CARDS_LEFT,
+        BANK_CANNOT_PAY,
+        INVALID_DISCARD,
+        INVALID_TRADE
     };
 
     constexpr std::string_view ToString(ActionResult actionResult) {
@@ -38,6 +45,13 @@ namespace CatanGame {
             case ActionResult::NO_SETTLEMENT_TO_UPGRADE:   return "NO_SETTLEMENT_TO_UPGRADE";
             case ActionResult::NO_PIECES_LEFT:             return "NO_PIECES_LEFT";
             case ActionResult::ROBBER_ALREADY_THERE:       return "ROBBER_ALREADY_THERE";
+            case ActionResult::ROAD_EXPECTED:              return "ROAD_EXPECTED";
+            case ActionResult::SETTLEMENT_EXPECTED:        return "SETTLEMENT_EXPECTED";
+            case ActionResult::CARD_NOT_PLAYABLE:          return "CARD_NOT_PLAYABLE";
+            case ActionResult::NO_DEV_CARDS_LEFT:          return "NO_DEV_CARDS_LEFT";
+            case ActionResult::BANK_CANNOT_PAY:            return "BANK_CANNOT_PAY";
+            case ActionResult::INVALID_DISCARD:            return "INVALID_DISCARD";
+            case ActionResult::INVALID_TRADE:              return "INVALID_TRADE";
         }
         return "UNKNOWN";
     }

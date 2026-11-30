@@ -2,6 +2,7 @@
 
 namespace CatanGame {
     void ObserverNotifier::AddObserver(IGameObserver* observer) {
+        if (observer == nullptr || Contains(observer)) return;
         m_observers.push_back(observer);
     }
     void ObserverNotifier::RemoveObserver(IGameObserver* observer) {

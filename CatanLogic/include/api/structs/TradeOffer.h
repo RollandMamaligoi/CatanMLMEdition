@@ -1,11 +1,11 @@
 #pragma once
 #include "api/structs/PlayerId.h"
+#include "api/structs/ResourceBundle.h"
 
 namespace CatanGame {
     struct TradeOffer {
         PlayerId proposer;
-        PlayerId target;
-        // ResourceBundle fromPlayer1
-        // ResourceBundle fromPlayer2
+        ResourceBundle fromProposer;
+        ResourceBundle fromTarget;
     };
 }
