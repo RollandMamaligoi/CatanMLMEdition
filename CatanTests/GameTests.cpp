@@ -205,7 +205,8 @@ ResourceBundle FirstCards(const ResourceBundle& hand, int count)
     return picked;
 }
 
-// 4:1 bank trades of cards the cost does not need, towards the cards it does need.
+// Trades towards the cards `cost` needs, giving only cards it does not need: 4:1 with the bank, or else 1:1 with
+// another player who has the card.
 bool TradeTowards(IGame& game, PlayerId player, const ResourceBundle& cost)
 {
     for (int guard = 0; guard < 20 && !ResourceOps::Contains(Hand(game, player), cost); ++guard)
@@ -217,12 +218,24 @@ bool TradeTowards(IGame& game, PlayerId player, const ResourceBundle& cost)
             if (traded || ResourceOps::Get(hand, need) >= ResourceOps::Get(cost, need))
                 continue;
             for (ResourceType give : ALL_RESOURCE_TYPES)
-                if (give != need && ResourceOps::Get(hand, give) - ResourceOps::Get(cost, give) >= 4 &&
-                    game.TradeWithBank(player, give, need) == ActionResult::OK)
+                if (!traded && give != need && ResourceOps::Get(hand, give) - ResourceOps::Get(cost, give) >= 4)
+                    traded = game.TradeWithBank(player, give, need) == ActionResult::OK;
+            for (ResourceType give : ALL_RESOURCE_TYPES)
+            {
+                if (traded || give == need || ResourceOps::Get(hand, give) - ResourceOps::Get(cost, give) < 1)
+                    continue;
+                for (PlayerId other : game.GetPlayers())
                 {
-                    traded = true;
-                    break;
+                    if (traded || other == player || ResourceOps::Get(Hand(game, other), need) == 0)
+                        continue;
+                    const TradeOffer offer{player, ResourceOps::Single(give), ResourceOps::Single(need)};
+                    if (game.ProposeTrade(player, offer) != ActionResult::OK)
+                        continue;
+                    traded = game.AcceptTrade(other) == ActionResult::OK;
+                    for (PlayerId answering : game.GetPlayersWhoCanAnswerTrade())
+                        game.RejectTrade(answering);
                 }
+            }
         }
         if (!traded)
             return false;
@@ -292,6 +305,225 @@ bool BuyKnights(TestGame& t, int count, int maxTurns)
 std::optional<HexId> EmptyHex(const IGame& game)
 {
     return HexWith(game, [](const std::vector<PlayerId>& players) { return players.empty(); });
+}
+
+// Like PlayUntil, but every 33rd roll is a 7: players over the hand limit discard back to the bank, so it never
+// runs dry. The robber goes to a hex without buildings whenever there is one.
+bool PlayUntilWithSevens(TestGame& t, PlayerId player, const std::function<bool()>& ready, int maxTurns = 2000)
+{
+    for (int turn = 0; turn < maxTurns; ++turn)
+    {
+        if (t.game->GetPhase() == GamePhase::ROLL_DICE)
+            Roll(t, turn % 33 == 32 ? 7 : PRODUCING_ROLLS[turn % 10]);
+        const PlayerId current = t.game->GetCurrentPlayer();
+        if (t.game->GetPhase() == GamePhase::DISCARD_CARDS)
+        {
+            for (PlayerId discarding : t.game->GetPlayersToDiscard())
+                t.game->DiscardCards(discarding,
+                                     FirstCards(Hand(*t.game, discarding), t.game->GetCardsToDiscard(discarding)));
+        }
+        if (t.game->GetPhase() == GamePhase::MOVE_ROBBER)
+        {
+            const std::optional<HexId> empty = HexWith(*t.game, [](const std::vector<PlayerId>& players) {
+                return players.empty();
+            });
+            t.game->MoveRobber(current, empty ? *empty : t.game->GetValidRobberHexes(current).front());
+        }
+        if (t.game->GetPhase() == GamePhase::STEAL)
+            t.game->StealFrom(current, t.game->GetStealCandidates(t.game->GetBoard().GetRobberHex()).front());
+        if (current == player && ready())
+            return true;
+        t.game->EndTurn(current);
+    }
+    return false;
+}
+
+bool AffordWithSevens(TestGame& t, PlayerId player, const ResourceBundle& cost)
+{
+    return PlayUntilWithSevens(t, player, [&] { return TradeTowards(*t.game, player, cost); });
+}
+
+// Buys development cards on `player`'s turns until they hold one of `type`.
+bool BuyCard(TestGame& t, PlayerId player, DevCardType type)
+{
+    return PlayUntilWithSevens(t, player, [&] {
+        if (t.game->GetPlayer(player).DevCardCount(type) == 0 && TradeTowards(*t.game, player, Costs::DEVELOPMENT_CARD))
+            t.game->BuyDevCard(player);
+        return t.game->GetPlayer(player).DevCardCount(type) > 0;
+    });
+}
+
+
+// A chain of `length` free edges starting at `start`, never through `avoid` or a vertex another player built on.
+std::vector<EdgeId> PlanRoad(const IBoard& board, PlayerId player, VertexId start, int length,
+                             std::vector<VertexId> avoid)
+{
+    std::vector<EdgeId> path;
+    std::function<bool(VertexId)> extend = [&](VertexId at) {
+        if (static_cast<int>(path.size()) == length)
+            return true;
+        for (EdgeId edge : board.GetEdgesOfVertex(at))
+        {
+            if (board.GetRoadOwner(edge))
+                continue;
+            const auto [first, second] = board.GetEndpoints(edge);
+            const VertexId next = first == at ? second : first;
+            const std::optional<PlayerId> owner = board.GetBuildingOwner(next);
+            if (std::ranges::find(avoid, next) != avoid.end() || (owner && *owner != player))
+                continue;
+            path.push_back(edge);
+            avoid.push_back(next);
+            if (extend(next))
+                return true;
+            path.pop_back();
+            avoid.pop_back();
+        }
+        return false;
+    };
+    avoid.push_back(start);
+    return extend(start) ? path : std::vector<EdgeId>{};
+}
+
+// The vertex at the other end of `edge` from `from`.
+VertexId OtherEnd(const IBoard& board, EdgeId edge, VertexId from)
+{
+    const auto [first, second] = board.GetEndpoints(edge);
+    return first == from ? second : first;
+}
+
+// Shortest chain of free edges from `player`'s roads to `target`, avoiding `avoid` and other players' buildings.
+std::vector<EdgeId> PathToVertex(const IBoard& board, PlayerId player, VertexId target, const std::vector<VertexId>& avoid)
+{
+    std::vector<std::optional<EdgeId>> cameBy(IBoard::VERTEX_COUNT);
+    std::vector<bool> seen(IBoard::VERTEX_COUNT, false);
+    std::vector<VertexId> queue;
+    for (int index = 0; index < IBoard::EDGE_COUNT; ++index)
+        if (board.GetRoadOwner(EdgeId{index}) == player)
+            for (VertexId end : board.GetEndpoints(EdgeId{index}))
+                if (!seen[static_cast<std::size_t>(end.id)])
+                {
+                    seen[static_cast<std::size_t>(end.id)] = true;
+                    queue.push_back(end);
+                }
+    for (std::size_t head = 0; head < queue.size(); ++head)
+    {
+        const VertexId at = queue[head];
+        if (at == target)
+            break;
+        for (EdgeId edge : board.GetEdgesOfVertex(at))
+        {
+            if (board.GetRoadOwner(edge))
+                continue;
+            const VertexId next = OtherEnd(board, edge, at);
+            const std::optional<PlayerId> owner = board.GetBuildingOwner(next);
+            const bool blocked = (owner && *owner != player) ||
+                                 (next != target && std::ranges::find(avoid, next) != avoid.end());
+            if (seen[static_cast<std::size_t>(next.id)] || blocked)
+                continue;
+            seen[static_cast<std::size_t>(next.id)] = true;
+            cameBy[static_cast<std::size_t>(next.id)] = edge;
+            queue.push_back(next);
+        }
+    }
+    std::vector<EdgeId> path;
+    for (VertexId at = target; cameBy[static_cast<std::size_t>(at.id)];)
+    {
+        const EdgeId edge = *cameBy[static_cast<std::size_t>(at.id)];
+        path.insert(path.begin(), edge);
+        at = OtherEnd(board, edge, at);
+    }
+    return path;
+}
+
+// One of `player`'s roads, `back` to `front`, plus `edges`: a free chain continuing from `front`.
+struct RoadExtension
+{
+    VertexId back;
+    VertexId front;
+    std::vector<EdgeId> edges;
+};
+
+std::optional<RoadExtension> ExtendOwnRoad(const IBoard& board, PlayerId player, int length)
+{
+    for (int index = 0; index < IBoard::EDGE_COUNT; ++index)
+    {
+        if (board.GetRoadOwner(EdgeId{index}) != player)
+            continue;
+        const auto [first, second] = board.GetEndpoints(EdgeId{index});
+        for (const auto& [back, front] : {std::pair{first, second}, std::pair{second, first}})
+        {
+            std::vector<EdgeId> edges = PlanRoad(board, player, front, length, {back});
+            if (!edges.empty())
+                return RoadExtension{back, front, edges};
+        }
+    }
+    return std::nullopt;
+}
+
+void BuildRoadsAlong(TestGame& t, PlayerId player, const std::vector<EdgeId>& edges)
+{
+    for (EdgeId edge : edges)
+    {
+        ASSERT_TRUE(AffordWithSevens(t, player, Costs::ROAD));
+        ASSERT_EQ(t.game->BuildRoad(player, edge), ActionResult::OK);
+    }
+}
+
+std::optional<ResourceType> ResourceOthersHaveMostOf(const IGame& game, PlayerId player)
+{
+    std::optional<ResourceType> best;
+    int bestCount = 0;
+    for (ResourceType type : ALL_RESOURCE_TYPES)
+    {
+        int count = 0;
+        for (PlayerId other : game.GetPlayers())
+            if (other != player)
+                count += ResourceOps::Get(Hand(game, other), type);
+        if (count > bestCount)
+        {
+            best = type;
+            bestCount = count;
+        }
+    }
+    return best;
+}
+
+// Player 1's chain that an opponent can cut with one settlement: the chain stays at least as long as the opponent's
+// roads until the cut (a tie keeps the title), and the cut leaves only pieces shorter than the opponent's road
+// (or than 5, if that road is shorter than 5).
+struct CutPlan
+{
+    RoadExtension chain;
+    VertexId cut;
+    PlayerId breaker;
+    std::vector<EdgeId> path;
+};
+
+std::optional<CutPlan> FindCut(const IBoard& board)
+{
+    for (int length = 4; length <= 10; ++length)
+    {
+        const std::optional<RoadExtension> extension = ExtendOwnRoad(board, P1, length);
+        if (!extension)
+            continue;
+        std::vector<VertexId> chain{extension->back, extension->front};
+        for (EdgeId edge : extension->edges)
+            chain.push_back(OtherEnd(board, edge, chain.back()));
+        const int chainEdges = length + 1;
+        for (PlayerId opponent : {P2, P3})
+            for (int middle = 1; middle < chainEdges; ++middle)
+            {
+                const VertexId vertex = chain[static_cast<std::size_t>(middle)];
+                if (board.CanPlaceSettlement(opponent, vertex, false) != ActionResult::OK)
+                    continue;
+                const std::vector<EdgeId> path = PathToVertex(board, opponent, vertex, chain);
+                const int opponentLength = static_cast<int>(path.size()) + 1;
+                const int longestPiece = std::max(middle, chainEdges - middle);
+                if (!path.empty() && opponentLength <= chainEdges && longestPiece < std::max(opponentLength, 5))
+                    return CutPlan{*extension, vertex, opponent, path};
+            }
+    }
+    return std::nullopt;
 }
 
 int DevCardTotal(const IPlayer& player)
@@ -988,6 +1220,245 @@ TEST(GameTests, TheThirdKnightWinsLargestArmyAndTwoPoints)
         Roll(t, 2);
         ASSERT_EQ(t.game->EndTurn(P1), ActionResult::OK);
     }
+}
+
+#pragma endregion
+
+#pragma region Development card effects
+
+TEST(GameTests, YearOfPlentyGivesTheTwoChosenCardsAndUsesTheCard)
+{
+    TestGame t = MakeGame({"Ana", "Ion", "Maria"}, SEED, {DevCardType::YEAR_OF_PLENTY});
+    FinishSetup(*t.game);
+    ASSERT_TRUE(BuyCard(t, P1, DevCardType::YEAR_OF_PLENTY));
+    PassTo(t, P1);
+    EXPECT_EQ(t.game->PlayYearOfPlenty(P1, ResourceType::ORE, ResourceType::WHEAT), ActionResult::WRONG_PHASE);
+    Roll(t, 2);
+    const ResourceBundle hand = Hand(*t.game, P1);
+    NiceMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    EXPECT_CALL(observer, OnDevCardPlayed(P1, DevCardType::YEAR_OF_PLENTY)).Times(1);
+
+    ASSERT_EQ(t.game->PlayYearOfPlenty(P1, ResourceType::ORE, ResourceType::WHEAT), ActionResult::OK);
+
+    EXPECT_EQ(Hand(*t.game, P1),
+              ResourceOps::Add(hand, ResourceBundle{.wheat = 1, .ore = 1}));
+    EXPECT_EQ(t.game->GetPlayer(P1).DevCardCount(DevCardType::YEAR_OF_PLENTY), 0);
+    EXPECT_EQ(t.game->PlayYearOfPlenty(P1, ResourceType::ORE, ResourceType::ORE), ActionResult::CARD_NOT_PLAYABLE);
+}
+
+TEST(GameTests, MonopolyTakesEveryCardOfTheResourceFromTheOthersAndUsesTheCard)
+{
+    TestGame t = MakeGame({"Ana", "Ion", "Maria"}, SEED, {DevCardType::MONOPOLY});
+    FinishSetup(*t.game);
+    ASSERT_TRUE(BuyCard(t, P1, DevCardType::MONOPOLY));
+    PassTo(t, P1);
+    Roll(t, 2);
+    const std::optional<ResourceType> resource = ResourceOthersHaveMostOf(*t.game, P1);
+    ASSERT_TRUE(resource.has_value());
+    int othersHad = 0;
+    for (PlayerId other : {P2, P3})
+        othersHad += ResourceOps::Get(Hand(*t.game, other), *resource);
+    const int ownBefore = ResourceOps::Get(Hand(*t.game, P1), *resource);
+    const int totalBefore = TotalCards(*t.game);
+    NiceMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    EXPECT_CALL(observer, OnDevCardPlayed(P1, DevCardType::MONOPOLY)).Times(1);
+
+    ASSERT_EQ(t.game->PlayMonopoly(P1, *resource), ActionResult::OK);
+
+    EXPECT_EQ(ResourceOps::Get(Hand(*t.game, P1), *resource), ownBefore + othersHad);
+    EXPECT_EQ(ResourceOps::Get(Hand(*t.game, P2), *resource), 0);
+    EXPECT_EQ(ResourceOps::Get(Hand(*t.game, P3), *resource), 0);
+    EXPECT_EQ(TotalCards(*t.game), totalBefore);
+    EXPECT_EQ(t.game->GetPlayer(P1).DevCardCount(DevCardType::MONOPOLY), 0);
+    EXPECT_EQ(t.game->PlayMonopoly(P1, *resource), ActionResult::CARD_NOT_PLAYABLE);
+}
+
+TEST(GameTests, RoadBuildingPlacesTwoFreeRoadsAndUsesTheCardOnlyWhenItWorks)
+{
+    TestGame t = MakeGame({"Ana", "Ion", "Maria"}, SEED, {DevCardType::ROAD_BUILDING});
+    FinishSetup(*t.game);
+    ASSERT_TRUE(BuyCard(t, P1, DevCardType::ROAD_BUILDING));
+    PassTo(t, P1);
+    Roll(t, 2);
+    const IBoard& board = t.game->GetBoard();
+    const std::vector<EdgeId> legal = board.GetLegalRoadEdges(P1);
+    ASSERT_GE(legal.size(), 2u);
+    std::optional<EdgeId> unconnected;
+    for (int index = 0; index < IBoard::EDGE_COUNT && !unconnected; ++index)
+        if (board.CanPlaceRoad(P1, EdgeId{index}) == ActionResult::NOT_CONNECTED)
+            unconnected = EdgeId{index};
+    ASSERT_TRUE(unconnected.has_value());
+    const ResourceBundle hand = Hand(*t.game, P1);
+    const int roadsLeft = t.game->GetPlayer(P1).RoadsLeft();
+
+    EXPECT_EQ(t.game->PlayRoadBuilding(P1, legal[0], *unconnected), ActionResult::NOT_CONNECTED);
+    EXPECT_FALSE(board.GetRoadOwner(legal[0]).has_value());
+    EXPECT_EQ(t.game->GetPlayer(P1).DevCardCount(DevCardType::ROAD_BUILDING), 1);
+
+    NiceMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    {
+        InSequence order;
+        EXPECT_CALL(observer, OnDevCardPlayed(P1, DevCardType::ROAD_BUILDING)).Times(1);
+        EXPECT_CALL(observer, OnRoadBuilt(P1, legal[0])).Times(1);
+        EXPECT_CALL(observer, OnRoadBuilt(P1, legal[1])).Times(1);
+    }
+    ASSERT_EQ(t.game->PlayRoadBuilding(P1, legal[0], legal[1]), ActionResult::OK);
+
+    EXPECT_EQ(board.GetRoadOwner(legal[0]), P1);
+    EXPECT_EQ(board.GetRoadOwner(legal[1]), P1);
+    EXPECT_EQ(t.game->GetPlayer(P1).RoadsLeft(), roadsLeft - 2);
+    EXPECT_EQ(Hand(*t.game, P1), hand);
+    EXPECT_EQ(t.game->GetPlayer(P1).DevCardCount(DevCardType::ROAD_BUILDING), 0);
+    EXPECT_EQ(t.game->PlayRoadBuilding(P1, legal[0], std::nullopt), ActionResult::CARD_NOT_PLAYABLE);
+}
+
+#pragma endregion
+
+#pragma region Longest Road
+
+TEST(GameTests, RoadBuildingCanCompleteTheLongestRoad)
+{
+    TestGame t = MakeGame({"Ana", "Ion", "Maria"}, SEED, {DevCardType::ROAD_BUILDING});
+    FinishSetup(*t.game);
+    const IBoard& board = t.game->GetBoard();
+    const std::optional<RoadExtension> extension = ExtendOwnRoad(board, P1, 4);
+    ASSERT_TRUE(extension.has_value());
+    const std::vector<EdgeId>& plan = extension->edges;
+
+    BuildRoadsAlong(t, P1, {plan[0], plan[1]});
+    ASSERT_TRUE(BuyCard(t, P1, DevCardType::ROAD_BUILDING));
+    PassTo(t, P1);
+    Roll(t, 2);
+    EXPECT_LT(board.GetLongestRoadLength(P1), 5);
+    EXPECT_FALSE(t.game->GetLongestRoadHolder().has_value());
+    const int points = t.game->GetVisiblePoints(P1);
+
+    NiceMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    EXPECT_CALL(observer, OnLongestRoadChanged(P1)).Times(1);
+    ASSERT_EQ(t.game->PlayRoadBuilding(P1, plan[2], plan[3]), ActionResult::OK);
+
+    EXPECT_GE(board.GetLongestRoadLength(P1), 5);
+    EXPECT_EQ(t.game->GetLongestRoadHolder(), P1);
+    EXPECT_EQ(t.game->GetVisiblePoints(P1), points + 2);
+}
+
+TEST(GameTests, BuildingRoadsWinsTheLongestRoadAtFive)
+{
+    TestGame t = GameAfterSetup();
+    const IBoard& board = t.game->GetBoard();
+    const std::optional<RoadExtension> extension = ExtendOwnRoad(board, P1, 4);
+    ASSERT_TRUE(extension.has_value());
+    const std::vector<EdgeId>& plan = extension->edges;
+    NiceMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    EXPECT_CALL(observer, OnLongestRoadChanged(P1)).Times(1);
+
+    BuildRoadsAlong(t, P1, {plan[0], plan[1], plan[2]});
+    EXPECT_FALSE(t.game->GetLongestRoadHolder().has_value());
+    BuildRoadsAlong(t, P1, {plan[3]});
+
+    EXPECT_EQ(t.game->GetLongestRoadHolder(), P1);
+    EXPECT_EQ(t.game->GetVisiblePoints(P1), 4);
+}
+
+TEST(GameTests, AnOpponentsSettlementOnTheRoadTakesTheLongestRoadAway)
+{
+    std::optional<TestGame> found;
+    std::optional<CutPlan> plan;
+    for (std::uint32_t seed = 1; seed <= 100 && !plan; ++seed)
+    {
+        TestGame candidate = MakeGame({"Ana", "Ion", "Maria"}, seed);
+        FinishSetup(*candidate.game);
+        plan = FindCut(candidate.game->GetBoard());
+        if (plan)
+            found = std::move(candidate);
+    }
+    ASSERT_TRUE(plan.has_value());
+    TestGame& t = *found;
+    const IBoard& board = t.game->GetBoard();
+    const PlayerId breaker = plan->breaker;
+
+    BuildRoadsAlong(t, P1, plan->chain.edges);
+    BuildRoadsAlong(t, breaker, plan->path);
+    ASSERT_TRUE(AffordWithSevens(t, breaker, Costs::SETTLEMENT));
+    ASSERT_EQ(t.game->GetLongestRoadHolder(), P1);
+    ASSERT_EQ(t.game->GetVisiblePoints(P1), 4);
+    const int breakerLength = board.GetLongestRoadLength(breaker);
+    const int breakerPoints = t.game->GetVisiblePoints(breaker);
+
+    NiceMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    EXPECT_CALL(observer, OnLongestRoadChanged(breaker)).Times(breakerLength >= 5 ? 1 : 0);
+    ASSERT_EQ(t.game->BuildSettlement(breaker, plan->cut), ActionResult::OK);
+
+    EXPECT_LT(board.GetLongestRoadLength(P1), std::max(breakerLength, 5));
+    EXPECT_EQ(t.game->GetVisiblePoints(P1), 2);
+    if (breakerLength >= 5)
+    {
+        EXPECT_EQ(t.game->GetLongestRoadHolder(), breaker);
+        EXPECT_EQ(t.game->GetVisiblePoints(breaker), breakerPoints + 1 + 2);
+    }
+    else
+    {
+        EXPECT_FALSE(t.game->GetLongestRoadHolder().has_value());
+        EXPECT_EQ(t.game->GetVisiblePoints(breaker), breakerPoints + 1);
+    }
+}
+
+#pragma endregion
+
+#pragma region Victory
+
+TEST(GameTests, TheTenthPointWinsOnTheOwnTurnAndEndsTheGame)
+{
+    const std::vector<DevCardType> victoryCards(8, DevCardType::VICTORY_POINT);
+    TestGame t = MakeGame({"Ana", "Ion", "Maria"}, SEED, victoryCards);
+    FinishSetup(*t.game);
+    NiceMock<MockGameObserver> observer;
+    t.game->AddObserver(&observer);
+    EXPECT_CALL(observer, OnPhaseChanged(_)).Times(AnyNumber());
+    {
+        InSequence order;
+        EXPECT_CALL(observer, OnPhaseChanged(GamePhase::FINISHED)).Times(1);
+        EXPECT_CALL(observer, OnGameWon(P1)).Times(1);
+    }
+
+    const bool won = PlayUntilWithSevens(t, P1, [&] {
+        while (!t.game->GetWinner() && TradeTowards(*t.game, P1, Costs::DEVELOPMENT_CARD))
+            if (t.game->BuyDevCard(P1) != ActionResult::OK)
+                return false;
+        return t.game->GetWinner().has_value();
+    }, 3000);
+    ASSERT_TRUE(won);
+
+    EXPECT_EQ(t.game->GetWinner(), P1);
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::FINISHED);
+    EXPECT_EQ(t.game->GetPlayer(P1).DevCardCount(DevCardType::VICTORY_POINT), 8);
+    EXPECT_EQ(t.game->GetVisiblePoints(P1), 2);
+    EXPECT_EQ(t.game->EndTurn(P1), ActionResult::WRONG_PHASE);
+    EXPECT_EQ(t.game->BuyDevCard(P1), ActionResult::WRONG_PHASE);
+    EXPECT_FALSE(t.game->IsActionAvailable(P1, GameAction::END_TURN));
+}
+
+TEST(GameTests, NineHiddenPointsAreNotAWin)
+{
+    const std::vector<DevCardType> victoryCards(7, DevCardType::VICTORY_POINT);
+    TestGame t = MakeGame({"Ana", "Ion", "Maria"}, SEED, victoryCards);
+    FinishSetup(*t.game);
+    ASSERT_TRUE(PlayUntilWithSevens(t, P1, [&] {
+        while (t.game->GetPlayer(P1).DevCardCount(DevCardType::VICTORY_POINT) < 7 &&
+               TradeTowards(*t.game, P1, Costs::DEVELOPMENT_CARD))
+            if (t.game->BuyDevCard(P1) != ActionResult::OK)
+                return false;
+        return t.game->GetPlayer(P1).DevCardCount(DevCardType::VICTORY_POINT) == 7;
+    }, 3000));
+    EXPECT_FALSE(t.game->GetWinner().has_value());
+    EXPECT_EQ(t.game->GetPhase(), GamePhase::MAIN);
+    EXPECT_EQ(t.game->EndTurn(P1), ActionResult::OK);
 }
 
 #pragma endregion

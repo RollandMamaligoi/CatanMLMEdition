@@ -1,6 +1,6 @@
 #include "economy/Bank.h"
-#include "economy/RandomSource.h"
 #include "economy/Stealing.h"
+#include "mocks/MockRandomSource.h"
 #include "players/Player.h"
 
 #include <gmock/gmock.h>
@@ -11,12 +11,6 @@ using ::testing::Return;
 
 namespace
 {
-class MockRandomSource : public IRandomSource
-{
-  public:
-    MOCK_METHOD(int, NextInt, (int bound), (override));
-};
-
 Player MakePlayerHolding(PlayerId id, const ResourceBundle& hand)
 {
     Player player(id);
